@@ -1,0 +1,2207 @@
+diff --git a/apps/web/app/(dashboard)/assets/__tests__/sections.test.tsx b/apps/web/app/(dashboard)/assets/__tests__/sections.test.tsx
+new file mode 100644
+index 0000000..613c8c9
+--- /dev/null
++++ b/apps/web/app/(dashboard)/assets/__tests__/sections.test.tsx
+@@ -0,0 +1,46 @@
++import { describe, it, expect, vi, beforeEach } from 'vitest'
++import { render, screen, waitFor } from '@testing-library/react'
++import { SWRConfig } from 'swr'
++
++const get = vi.fn()
++vi.mock('@/lib/api', () => ({ api: { get: (...a: unknown[]) => get(...a) } }))
++const gridProps: any[] = []
++vi.mock('@/components/projects/asset-grid', () => ({ AssetGrid: (p: any) => { gridProps.push(p); return null } }))
++const push = vi.fn()
++vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }))
++
++import AssetsPage from '../page'
++
++beforeEach(() => {
++  get.mockReset()
++  gridProps.length = 0; push.mockReset()
++  get.mockImplementation(async (key: string) =>
++    key === '/projects' ? [{ id: 'p-claude', name: 'Made by Claude' }, { id: 'p-x', name: 'Exports' }]
++      : [{ id: 'a1', project_id: 'p-x', name: 'reel', thumbnail_url: 'http://s/t.jpg' }])
++})
++
++const renderPage = () =>
++  render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><AssetsPage /></SWRConfig>)
++
++describe('assets page sections (local patch)', () => {
++  it('section A is called "All videos" and asks for the newest 100', async () => {
++    renderPage()
++    expect((await screen.findAllByText('All videos')).length).toBeGreaterThan(0)
++    await waitFor(() => expect(get).toHaveBeenCalledWith('/me/assets?limit=100'))
++  })
++
++  it('section B links to the "Made by Claude" project', async () => {
++    renderPage()
++    const link = await screen.findByRole('link', { name: /Made by Claude/ })
++    expect(link.getAttribute('href')).toBe('/projects/p-claude')
++  })
++
++  it('cards get their thumbnails and open the video in its project', async () => {
++    renderPage()
++    await waitFor(() => expect(gridProps.at(-1)?.assets?.length).toBe(1))
++    const p = gridProps.at(-1)
++    expect(p.thumbnails).toEqual({ a1: 'http://s/t.jpg' })
++    p.onAssetOpen({ id: 'a1', project_id: 'p-x' })
++    expect(push).toHaveBeenCalledWith('/projects/p-x/assets/a1')
++  })
++})
+diff --git a/apps/web/app/(dashboard)/assets/page.tsx b/apps/web/app/(dashboard)/assets/page.tsx
+index 1d0ea7d..74577e2 100644
+--- a/apps/web/app/(dashboard)/assets/page.tsx
++++ b/apps/web/app/(dashboard)/assets/page.tsx
+@@ -2,7 +2,9 @@
+ 
+ import * as React from 'react'
+ import useSWR from 'swr'
+-import { FolderOpen, Film, Image as ImageIcon, Music, Clock, Users, AtSign, UserCheck } from 'lucide-react'
++import { FolderOpen, Film, Image as ImageIcon, Music, Clock, Users, AtSign, UserCheck, Sparkles } from 'lucide-react'
++import Link from 'next/link'
++import { useRouter } from 'next/navigation'
+ import { cn } from '@/lib/utils'
+ import { api } from '@/lib/api'
+ import { AssetGrid } from '@/components/projects/asset-grid'
+@@ -18,7 +20,7 @@ interface FilterOption {
+ }
+ 
+ const FILTERS: FilterOption[] = [
+-  { value: 'all', label: 'All Assets', icon: FolderOpen, apiParam: null },
++  { value: 'all', label: 'All videos', icon: FolderOpen, apiParam: null }, // local patch: section A
+   { value: 'owned', label: 'Owned', icon: UserCheck, apiParam: 'owned' },
+   { value: 'shared', label: 'Shared with me', icon: Users, apiParam: 'shared' },
+   { value: 'mentioned', label: 'Mentioned', icon: AtSign, apiParam: 'mentioned' },
+@@ -28,19 +30,30 @@ const FILTERS: FilterOption[] = [
+ 
+ function buildKey(filter: AssetFilter): string {
+   const opt = FILTERS.find((f) => f.value === filter)!
+-  return opt.apiParam ? `/me/assets?filter=${opt.apiParam}` : '/me/assets'
++  // local patch: the newest 100 (the API's maximum page), not the default 20
++  return opt.apiParam ? `/me/assets?filter=${opt.apiParam}&limit=100` : '/me/assets?limit=100'
+ }
+ 
+ export default function AssetsPage() {
+   const [activeFilter, setActiveFilter] = React.useState<AssetFilter>('all')
+ 
+   const swrKey = buildKey(activeFilter)
++  // local patch: section B = the "Made by Claude" project, linked at the top of the sidebar
++  const { data: projects } = useSWR<{ id: string; name: string }[]>('/projects', () => api.get<{ id: string; name: string }[]>('/projects'))
++  const claudeProject = projects?.find((p) => p.name === 'Made by Claude')
+ 
+   const { data: assets, isLoading } = useSWR<Asset[]>(
+     swrKey,
+     () => api.get<Asset[]>(swrKey),
+     { keepPreviousData: true },
+   )
++  // local patch: upstream passes neither thumbnails nor an open action on this page
++  const router = useRouter()
++  const thumbnails = React.useMemo(() => {
++    const map: Record<string, string> = {}
++    for (const a of (assets ?? []) as (Asset & { thumbnail_url?: string | null })[]) if (a.thumbnail_url) map[a.id] = a.thumbnail_url
++    return map
++  }, [assets])
+ 
+   return (
+     <div className="flex h-full">
+@@ -49,6 +62,15 @@ export default function AssetsPage() {
+         <p className="px-2 pb-1 text-[11px] font-medium uppercase tracking-wider text-text-tertiary">
+           Filters
+         </p>
++        {claudeProject && (
++          <Link
++            href={`/projects/${claudeProject.id}`}
++            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[13px] text-text-secondary transition-colors hover:bg-bg-hover/50 hover:text-text-primary"
++          >
++            <Sparkles className="h-4 w-4 shrink-0" strokeWidth={1.5} />
++            <span className="truncate">Made by Claude</span>
++          </Link>
++        )}
+         {FILTERS.map((f) => {
+           const Icon = f.icon
+           const isActive = activeFilter === f.value
+@@ -95,6 +117,8 @@ export default function AssetsPage() {
+           assets={assets ?? []}
+           projectId=""
+           isLoading={isLoading}
++          thumbnails={thumbnails}
++          onAssetOpen={(a) => router.push(`/projects/${a.project_id}/assets/${a.id}`)}
+         />
+ 
+         {/* Empty state */}
+diff --git a/apps/web/app/(dashboard)/projects/[id]/assets/[assetId]/page.tsx b/apps/web/app/(dashboard)/projects/[id]/assets/[assetId]/page.tsx
+index bfea17f..4cd40f3 100644
+--- a/apps/web/app/(dashboard)/projects/[id]/assets/[assetId]/page.tsx
++++ b/apps/web/app/(dashboard)/projects/[id]/assets/[assetId]/page.tsx
+@@ -42,13 +42,15 @@ import {
+   Loader2,
+   Columns2,
+   Upload,
+-  GitCompareArrows,
++  GitCompareArrows, Download
+ } from 'lucide-react'
+ import Link from 'next/link'
+ import { cn, formatTimecode } from '@/lib/utils'
+ import { PoweredByBadge } from '@/components/shared/powered-by-badge'
+ import { FileViewer } from '@/components/review/file-viewer'
+-import { downloadAsset } from '@/lib/asset-download'
++import { downloadAsset, fetchAssetDownloadOptions } from '@/lib/asset-download'
++import { uploadCommentPictures } from '@/lib/comment-pictures'
++import { DownloadMenu } from '@/components/shared/download-menu'
+ import { assetTypeLabel, assetDisplayName, nameWithExtension } from '@/lib/file-kinds'
+ import { usePageTitle } from '@/hooks/use-page-title'
+ import type { Project, AssetResponse, ProjectMember, FolderTreeNode, ProjectRole } from '@/types'
+@@ -374,8 +376,9 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
+     parentId?: string,
+     visibility?: string,
+     mentionUserIds?: string[],
++    pictures?: File[],
+   ) => {
+-    await createComment(
++    const made = await createComment(
+       body,
+       timecodeStart,
+       timecodeEnd,
+@@ -384,6 +387,13 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
+       visibility,
+       mentionUserIds,
+     )
++    if (pictures?.length) {
++      // The note is saved by now. A throw here would keep its text in the box
++      // and have it sent twice, so a picture that fails is only reported.
++      const failed = await uploadCommentPictures(made.id, pictures)
++      void globalMutate(`/assets/${made.asset_id}/comments?version_id=${made.version_id}`)
++      if (failed.length) toast.error(`Note saved, but not the picture: ${failed.join(', ')}`)
++    }
+     setAnnotationData(null)
+     refetchComments()
+   }
+@@ -599,6 +609,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
+       projectId={asset.project_id}
+       assetType={asset.asset_type}
+       onSubmit={handleSubmitComment}
++      allowPictures
+       annotationData={annotationData}
+     />
+   ) : null
+@@ -795,10 +806,30 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
+             onClick={() => versionFileInputRef.current?.click()}
+             className="inline-flex items-center gap-1.5 rounded-md px-2.5 h-8 text-xs font-medium border border-border text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors"
+             title="Upload new version"
++            aria-label="New Version"
+           >
+             <Upload className="h-3.5 w-3.5" />
+-            New Version
++            <span className="max-sm:hidden">New Version</span>
+           </button>
++          {currentVersion && versionReady && (
++            <DownloadMenu
++              load={() => fetchAssetDownloadOptions(asset.id, currentVersion.id)}
++              onPick={(rendition) => {
++                downloadAsset(asset.id, rendition, false, currentVersion.id).catch(() => {
++                  toast.error('Download failed')
++                })
++              }}
++            >
++              <button
++                className="inline-flex items-center gap-1.5 rounded-md px-2.5 h-8 text-xs font-medium border border-border text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors"
++                title="Download this version"
++                aria-label="Download"
++              >
++                <Download className="h-3.5 w-3.5" />
++                <span className="max-lg:hidden">Download</span>
++              </button>
++            </DownloadMenu>
++          )}
+           <ShareDialog assetId={asset.id} assetName={asset.name} projectId={projectId} asset={asset} />
+           <button
+             // When the sheet is the comment surface, this button drives the
+diff --git a/apps/web/components/review/__tests__/claude-submit.test.tsx b/apps/web/components/review/__tests__/claude-submit.test.tsx
+new file mode 100644
+index 0000000..addbac9
+--- /dev/null
++++ b/apps/web/components/review/__tests__/claude-submit.test.tsx
+@@ -0,0 +1,88 @@
++import { describe, it, expect, vi, beforeEach } from 'vitest'
++import { render, screen, fireEvent, waitFor } from '@testing-library/react'
++
++const get = vi.fn()
++const post = vi.fn()
++vi.mock('@/lib/api', () => ({
++  api: { get: (...a: unknown[]) => get(...a), post: (...a: unknown[]) => post(...a) },
++}))
++
++import { ClaudeSubmit } from '../claude-submit'
++
++const OK = { allowed: true, open_notes: 2, fix_now: true, running: false, runs_today: 0 }
++
++beforeEach(() => { get.mockReset(); post.mockReset() })
++
++describe('ClaudeSubmit (local patch)', () => {
++  it('is hidden when the helper refuses (guest, other account, logged out)', async () => {
++    get.mockRejectedValue(Object.assign(new Error('not_owner'), { status: 403, detail: 'not_owner' }))
++    const { container } = render(<ClaudeSubmit assetId="a1" versionId="v1" commentCount={1} />)
++    await waitFor(() => expect(get).toHaveBeenCalled())
++    expect(container.querySelector('[data-testid="claude-submit"]')).toBeNull()
++  })
++
++  it('shows the owner the open note count', async () => {
++    get.mockResolvedValue(OK)
++    render(<ClaudeSubmit assetId="a1" versionId="v1" commentCount={1} />)
++    expect(await screen.findByText('2 new notes for Claude')).toBeTruthy()
++    expect(get).toHaveBeenCalledWith('/x-claude/status?asset_id=a1&version_id=v1')
++  })
++
++  it('asks before Fix now, then sends mode now', async () => {
++    get.mockResolvedValue(OK)
++    post.mockResolvedValue({ package: 'p', notes: 2, mode: 'now', note: 'Claude started on 2 note(s).' })
++    render(<ClaudeSubmit assetId="a1" versionId="v1" commentCount={1} />)
++    fireEvent.click(await screen.findByText('Fix now'))
++    expect(post).not.toHaveBeenCalled()
++    fireEvent.click(screen.getByText('Start'))
++    await screen.findByText('Claude started on 2 note(s).')
++    expect(post).toHaveBeenCalledWith('/x-claude/submit', { asset_id: 'a1', version_id: 'v1', mode: 'now' })
++  })
++
++  it('Save for later sends at once', async () => {
++    get.mockResolvedValue(OK)
++    post.mockResolvedValue({ package: 'p', notes: 2, mode: 'later', note: 'Saved 2 note(s) for Claude.' })
++    render(<ClaudeSubmit assetId="a1" versionId="v1" commentCount={1} />)
++    fireEvent.click(await screen.findByText('Save for later'))
++    await screen.findByText('Saved 2 note(s) for Claude.')
++  })
++
++  it('Fix now is disabled while a run is going', async () => {
++    get.mockResolvedValue({ ...OK, running: true })
++    render(<ClaudeSubmit assetId="a1" versionId="v1" commentCount={1} />)
++    const b = (await screen.findByText('Fix now')) as HTMLButtonElement
++    expect(b.disabled).toBe(true)
++  })
++
++  it('a 409 or 401 becomes a plain message', async () => {
++    get.mockResolvedValue(OK)
++    post.mockRejectedValue(Object.assign(new Error('x'), { status: 401 }))
++    render(<ClaudeSubmit assetId="a1" versionId="v1" commentCount={1} />)
++    fireEvent.click(await screen.findByText('Save for later'))
++    expect(await screen.findByText('Session expired, please reload the page.')).toBeTruthy()
++  })
++
++  it('is hidden for a guest with no login (401)', async () => {
++    get.mockRejectedValue(Object.assign(new Error('x'), { status: 401 }))
++    const { container } = render(<ClaudeSubmit assetId="a1" versionId="v1" commentCount={1} />)
++    await waitFor(() => expect(get).toHaveBeenCalled())
++    expect(container.querySelector('[data-testid="claude-submit"]')).toBeNull()
++  })
++
++  it('says so when the helper is down instead of vanishing', async () => {
++    get.mockRejectedValue(Object.assign(new Error('Bad Gateway'), { status: 502 }))
++    render(<ClaudeSubmit assetId="a1" versionId="v1" commentCount={1} />)
++    expect(await screen.findByText(/Claude helper is not answering/)).toBeTruthy()
++  })
++
++  it('polls while a run is going, so Fix now comes back without a reload', async () => {
++    vi.useFakeTimers({ shouldAdvanceTime: true })
++    get.mockResolvedValueOnce({ ...OK, running: true }).mockResolvedValue(OK)
++    render(<ClaudeSubmit assetId="a1" versionId="v1" commentCount={1} />)
++    const b = (await screen.findByText('Fix now')) as HTMLButtonElement
++    expect(b.disabled).toBe(true)
++    await vi.advanceTimersByTimeAsync(31000)
++    await waitFor(() => expect((screen.getByText('Fix now') as HTMLButtonElement).disabled).toBe(false))
++    vi.useRealTimers()
++  })
++})
+diff --git a/apps/web/components/review/__tests__/comment-input.test.tsx b/apps/web/components/review/__tests__/comment-input.test.tsx
+index d3a4d85..8050db0 100644
+--- a/apps/web/components/review/__tests__/comment-input.test.tsx
++++ b/apps/web/components/review/__tests__/comment-input.test.tsx
+@@ -250,3 +250,44 @@ describe('CommentInput visibility toggle', () => {
+     expect(onSubmit.mock.calls[0][5]).toBe('public')
+   })
+ })
++
++describe('CommentInput interval and pictures', () => {
++  const setup = (onSubmit = vi.fn().mockResolvedValue(undefined)) => {
++    render(<CommentInput assetId="a1" projectId="p1" assetType="video" onSubmit={onSubmit} allowPictures />)
++    return onSubmit
++  }
++
++  it('sends the marked interval once', async () => {
++    useReviewStore.getState().setPlayheadTime(9)
++    useReviewStore.getState().setRange({ in: 4, out: 6 })
++    const onSubmit = setup()
++    expect(screen.getByText('0:04.0 – 0:06.0')).toBeInTheDocument()
++    await typeAndSubmit('too fast')
++    expect(onSubmit.mock.calls[0].slice(1, 3)).toEqual([4, 6])
++    await typeAndSubmit('second note')
++    expect(onSubmit.mock.calls[1].slice(1, 3)).toEqual([9, undefined])
++  })
++
++  it('keeps the interval and the pictures when sending fails', async () => {
++    useReviewStore.getState().setRange({ in: 4, out: 6 })
++    setup(vi.fn().mockRejectedValue(new Error('offline')))
++    const box = screen.getByPlaceholderText('Leave your comment...')
++    const png = new File(['x'], 'ref.png', { type: 'image/png' })
++    fireEvent.paste(box, { clipboardData: { files: [png] } })
++    fireEvent.change(box, { target: { value: 'colours' } })
++    fireEvent.keyDown(box, { key: 'Enter' })
++    await screen.findByText('offline')
++    expect(screen.getByText('ref.png')).toBeInTheDocument()
++    expect(useReviewStore.getState().range).toEqual({ in: 4, out: 6 })
++  })
++
++  it('hands pasted pictures over and refuses other files', async () => {
++    const onSubmit = setup()
++    const box = screen.getByPlaceholderText('Leave your comment...')
++    const png = new File(['x'], 'ref.png', { type: 'image/png' })
++    fireEvent.paste(box, { clipboardData: { files: [png, new File(['x'], 'a.pdf', { type: 'application/pdf' })] } })
++    expect(screen.getByText(/a\.pdf: only PNG/)).toBeInTheDocument()
++    await typeAndSubmit('use these colours')
++    expect(onSubmit.mock.calls[0][7]).toEqual([png])
++  })
++})
+diff --git a/apps/web/components/review/__tests__/video-player-key-handler.test.tsx b/apps/web/components/review/__tests__/video-player-key-handler.test.tsx
+index b86f7b0..66f790c 100644
+--- a/apps/web/components/review/__tests__/video-player-key-handler.test.tsx
++++ b/apps/web/components/review/__tests__/video-player-key-handler.test.tsx
+@@ -1,6 +1,6 @@
+ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+ import * as React from 'react'
+-import { render, fireEvent } from '@testing-library/react'
++import { act, render, fireEvent } from '@testing-library/react'
+ import { useReviewStore } from '@/stores/review-store'
+ 
+ vi.mock('@/lib/api', () => ({ api: { get: vi.fn(async () => ({ data: {} })) } }))
+@@ -62,20 +62,67 @@ function countKeydownBindings() {
+   return () => spy.mock.calls.filter(([type]) => type === 'keydown').length
+ }
+ 
++/** jsdom's video has no duration and no settable time. */
++function mediaTime(read: () => number) {
++  const video = controls.videoRef.current!
++  Object.defineProperty(video, 'duration', { value: 100, configurable: true })
++  Object.defineProperty(video, 'currentTime', { get: read, set() {}, configurable: true })
++}
++
++describe('interval and extra keys', () => {
++  beforeEach(() => useReviewStore.getState().reset())
++
++  it('marks I and O, and Escape clears', () => {
++    let t = 4
++    render(<VideoPlayer {...props} />)
++    mediaTime(() => t)
++    fireEvent.keyDown(window, { code: 'KeyI' })
++    t = 6
++    fireEvent.keyDown(window, { code: 'KeyO' })
++    expect(useReviewStore.getState().range).toEqual({ in: 4, out: 6 })
++    fireEvent.keyDown(window, { code: 'Escape' })
++    expect(useReviewStore.getState().range).toEqual({ in: null, out: null })
++  })
++
++  it('leaves Ctrl+C to the browser, and typing to the text box', () => {
++    render(<><VideoPlayer {...props} /><textarea data-testid="box" /></>)
++    fireEvent.keyDown(window, { code: 'KeyC', ctrlKey: true })
++    expect(useReviewStore.getState().composeRequest).toBe(0)
++    fireEvent.keyDown(document.querySelector('textarea')!, { code: 'KeyI' })
++    expect(useReviewStore.getState().range.in).toBeNull()
++    fireEvent.keyDown(window, { code: 'KeyC' })
++    expect(useReviewStore.getState().composeRequest).toBe(1)
++  })
++
++  it('ends the repeat on a step outside it, and repeats one that ends with the video', () => {
++    render(<VideoPlayer {...props} />)
++    mediaTime(() => 5)
++    act(() => useReviewStore.getState().playRange(2, 100, true))
++    seek.mockClear()
++    fireEvent.ended(controls.videoRef.current!)
++    expect(seek).toHaveBeenLastCalledWith(2)
++    expect(controls.play).toHaveBeenCalled()
++    act(() => useReviewStore.getState().playRange(2, 3, true))
++    fireEvent.keyDown(window, { code: 'ArrowRight' })
++    expect(useReviewStore.getState().loopRange).toBeNull()
++  })
++})
++
+ describe('video player keyboard shortcuts', () => {
+   it('seeks from the time of the last frame, not the time the effect closed over', () => {
+     const { rerender } = render(<VideoPlayer {...props} />)
++    mediaTime(() => state.currentTime)
+ 
+     // Frames advance the display; the listener must see the new time.
+     state.currentTime = 12
+     rerender(<VideoPlayer {...props} />)
+     fireEvent.keyDown(window, { code: 'ArrowRight' })
+-    expect(seek).toHaveBeenLastCalledWith(17)
++    expect(seek).toHaveBeenLastCalledWith(expect.closeTo(12.06))
+ 
+     state.currentTime = 30
+     rerender(<VideoPlayer {...props} />)
+     fireEvent.keyDown(window, { code: 'ArrowLeft' })
+-    expect(seek).toHaveBeenLastCalledWith(25)
++    expect(seek).toHaveBeenLastCalledWith(expect.closeTo(29.98))
+   })
+ 
+   it('binds the window listener once, not once per frame', () => {
+diff --git a/apps/web/components/review/claude-submit.tsx b/apps/web/components/review/claude-submit.tsx
+new file mode 100644
+index 0000000..1711372
+--- /dev/null
++++ b/apps/web/components/review/claude-submit.tsx
+@@ -0,0 +1,115 @@
++"use client";
++
++// Local patch (freeframe-claude): send the owner's open notes on this version to Claude.
++// Talks to the claude-review helper through /api/x-claude/* so the page's own API client
++// adds the login and refreshes it. Hidden for anyone the helper does not accept.
++
++import * as React from "react";
++import { api } from "@/lib/api";
++import { cn } from "@/lib/utils";
++
++type Status = { allowed: boolean; open_notes: number; fix_now: boolean; running: boolean; runs_today: number };
++type Result = { package: string; notes: number; mode: "now" | "later"; note: string };
++
++function errorText(e: unknown): string {
++  const status = (e as { status?: number })?.status;
++  if (status === 401) return "Session expired, please reload the page.";
++  if (status === 409) return "Claude is already working on a fix.";
++  const msg = (e as { message?: string })?.message;
++  return msg ? `Could not send: ${msg}` : "Could not send. Try again.";
++}
++
++export function ClaudeSubmit({ assetId, versionId, commentCount }: { assetId?: string; versionId?: string; commentCount: number }) {
++  const [status, setStatus] = React.useState<Status | null>(null);
++  const [confirming, setConfirming] = React.useState(false);
++  const [busy, setBusy] = React.useState(false);
++  const [message, setMessage] = React.useState<string | null>(null);
++  const [down, setDown] = React.useState(false);
++
++  const load = React.useCallback(async () => {
++    if (!assetId || !versionId) return setStatus(null);
++    try {
++      setStatus(await api.get<Status>(`/x-claude/status?asset_id=${assetId}&version_id=${versionId}`));
++      setDown(false);
++    } catch (e) {
++      const status = (e as { status?: number })?.status;
++      setStatus(null);
++      // Hidden only for "not logged in" and "not the owner"; anything else is the helper failing.
++      setDown(!(status === 401 || status === 403));
++    }
++  }, [assetId, versionId]);
++
++  React.useEffect(() => { load(); }, [load, commentCount]);
++  // While Claude works, check every 30 s so Fix now comes back without a reload.
++  React.useEffect(() => {
++    if (!status?.running) return;
++    const t = setInterval(load, 30000);
++    return () => clearInterval(t);
++  }, [status?.running, load]);
++  React.useEffect(() => { setMessage(null); setConfirming(false); }, [assetId, versionId]);
++
++  if (down) {
++    return (
++      <div className="mx-4 mb-2 rounded-lg border border-border bg-bg-secondary px-3 py-2.5 text-[13px] text-text-secondary" data-testid="claude-submit">
++        Claude helper is not answering. Notes cannot be sent right now.
++      </div>
++    );
++  }
++  if (!status?.allowed) return null;
++
++  const send = async (mode: "now" | "later") => {
++    setBusy(true);
++    setConfirming(false);
++    try {
++      const r = await api.post<Result>("/x-claude/submit", { asset_id: assetId, version_id: versionId, mode });
++      setMessage(r.note);
++    } catch (e) {
++      setMessage(errorText(e));
++    } finally {
++      setBusy(false);
++      load();
++    }
++  };
++
++  const n = status.open_notes;
++  const fixDisabled = busy || n === 0 || !status.fix_now || status.running;
++  const fixTitle = status.running ? "Claude is already working on a fix"
++    : !status.fix_now ? "Fix now works only on Claude's own renders" : undefined;
++
++  return (
++    <div className="mx-4 mb-2 rounded-lg border border-border bg-bg-secondary px-3 py-2.5 text-[13px]" data-testid="claude-submit">
++      <div className="flex items-center justify-between gap-2">
++        <span className="text-text-secondary">
++          {n === 0 ? "No new notes for Claude" : `${n} new note${n === 1 ? "" : "s"} for Claude`}
++        </span>
++        <div className="flex shrink-0 overflow-hidden rounded-md border border-border">
++          <button
++            className={cn("whitespace-nowrap px-2.5 py-1 font-medium", fixDisabled ? "text-text-tertiary cursor-not-allowed" : "text-text-primary hover:bg-bg-tertiary")}
++            disabled={fixDisabled}
++            title={fixTitle}
++            onClick={() => setConfirming(true)}
++          >
++            Fix now
++          </button>
++          <button
++            className={cn("whitespace-nowrap border-l border-border px-2.5 py-1 font-medium", busy || n === 0 ? "text-text-tertiary cursor-not-allowed" : "text-text-primary hover:bg-bg-tertiary")}
++            disabled={busy || n === 0}
++            onClick={() => send("later")}
++          >
++            Save for later
++          </button>
++        </div>
++      </div>
++      {confirming && (
++        <div className="mt-2 flex items-center justify-between gap-2">
++          <span className="text-text-primary">Start Claude now on {n} note{n === 1 ? "" : "s"}?</span>
++          <span className="flex gap-1.5">
++            <button className="rounded-md px-2 py-1 text-text-secondary hover:bg-bg-tertiary" onClick={() => setConfirming(false)}>Cancel</button>
++            <button className="rounded-md bg-accent px-2 py-1 font-medium text-accent-foreground hover:bg-accent-hover" onClick={() => send("now")}>Start</button>
++          </span>
++        </div>
++      )}
++      {message && <p className="mt-2 text-text-secondary" role="status">{message}</p>}
++    </div>
++  );
++}
+diff --git a/apps/web/components/review/comment-input.tsx b/apps/web/components/review/comment-input.tsx
+index cf1b475..9235cd4 100644
+--- a/apps/web/components/review/comment-input.tsx
++++ b/apps/web/components/review/comment-input.tsx
+@@ -18,6 +18,7 @@ import {
+   Trash2,
+   Globe,
+   Lock,
++  ImagePlus,
+ } from "lucide-react";
+ import { cn, formatTime, formatTimecode, formatFrames } from "@/lib/utils";
+ import { useReviewStore } from "@/stores/review-store";
+@@ -25,6 +26,8 @@ import { useReview } from "./review-provider";
+ import { useDrawing } from "@/hooks/use-drawing";
+ import { api } from "@/lib/api";
+ import { resolveSubmitTimecode } from "@/lib/resolve-submit-timecode";
++import { EMPTY_RANGE, formatRange, markIn, markOut } from "@/lib/review-range";
++import { MAX_PICTURES, PICTURE_TYPES, pictureProblem } from "@/lib/comment-pictures";
+ import type { User } from "@/types";
+ 
+ // ─── Types ────────────────────────────────────────────────────────────────────
+@@ -43,7 +46,10 @@ interface CommentInputProps {
+     parentId?: string,
+     visibility?: string,
+     mentionUserIds?: string[],
++    pictures?: File[],
+   ) => Promise<void>;
++  /** Offer pictures on a note; `onSubmit` then gets them as its last argument. */
++  allowPictures?: boolean;
+   onCancelReply?: () => void;
+   onPauseVideo?: () => void;
+   /** Compare mode: pane-local playhead seconds; replaces the global store playheadTime. */
+@@ -208,6 +214,7 @@ export function CommentInput({
+   annotationActive,
+   onToggleAnnotation,
+   allowInternal = true,
++  allowPictures = false,
+   className,
+ }: CommentInputProps) {
+   const {
+@@ -223,8 +230,16 @@ export function CommentInput({
+     setDrawingColor,
+     setPendingAnnotation,
+     setActiveAnnotation,
++    range,
++    setRange,
++    clearLoopRange,
++    seekTo,
++    composeRequest,
+   } = useReviewStore();
+   const playheadTime = playheadTimeOverride ?? storePlayheadTime;
++  // The video's own frame rate, as in the player. Compare has a side each.
++  const fps = useReviewStore((s) => s.currentVersion?.files?.[0]?.fps);
++  const shownFps = fps && playheadTimeOverride === undefined ? Math.round(fps) : undefined;
+ 
+   // Compare mode drives drawing per-pane. When `annotationActive` is provided it
+   // replaces the global `isDrawingMode` for every drawing-UI decision here, so
+@@ -250,6 +265,32 @@ export function CommentInput({
+   const [timecodeAttached, setTimecodeAttached] = React.useState(true);
+   const visRef = React.useRef<HTMLDivElement>(null);
+ 
++  // Intervals belong to the main player's timeline: not in compare, not on audio.
++  const canRange = assetType === "video" && playheadTimeOverride === undefined && !replyToId;
++  const marked = canRange && range.in !== null;
++  React.useEffect(() => {
++    if (marked) setTimecodeAttached(true);
++  }, [marked, range]);
++
++  const [pictures, setPictures] = React.useState<File[]>([]);
++  const fileRef = React.useRef<HTMLInputElement>(null);
++
++  function addPictures(files: File[]) {
++    const problem = files.map(pictureProblem).find(Boolean);
++    const good = files.filter((f) => !pictureProblem(f));
++    const room = MAX_PICTURES - pictures.length;
++    setError(problem ?? (good.length > room ? `At most ${MAX_PICTURES} pictures on a note` : null));
++    setPictures((prev) => [...prev, ...good].slice(0, MAX_PICTURES));
++  }
++
++  // C in the player. Not on mount: the count survives a closed panel.
++  const composeSeenRef = React.useRef(composeRequest);
++  React.useEffect(() => {
++    if (composeRequest === composeSeenRef.current) return;
++    composeSeenRef.current = composeRequest;
++    textareaRef.current?.focus();
++  }, [composeRequest]);
++
+   // Emoji picker state
+   const [emojiOpen, setEmojiOpen] = React.useState(false);
+   const emojiRef = React.useRef<HTMLDivElement>(null);
+@@ -288,13 +329,13 @@ export function CommentInput({
+   function displayTime(seconds: number): string {
+     switch (timeFormat) {
+       case "frames":
+-        return formatFrames(seconds);
++        return formatFrames(seconds, shownFps);
+       case "standard":
+         return formatTime(seconds);
+       case "timecode":
+-        return formatTimecode(seconds);
++        return formatTimecode(seconds, shownFps);
+       default:
+-        return formatTimecode(seconds);
++        return formatTimecode(seconds, shownFps);
+     }
+   }
+   const hasAnnotation =
+@@ -411,18 +452,22 @@ export function CommentInput({
+         playheadTime,
+       });
+ 
++      const withRange = marked && timecodeStart !== undefined;
+       await onSubmit(
+         trimmed,
+-        timecodeStart,
+-        undefined,
++        withRange ? range.in! : timecodeStart,
++        withRange ? (range.out ?? undefined) : undefined,
+         finalAnnotation,
+         replyToId ?? undefined,
+         commentVisibility,
+         mentionUserIds.length > 0 ? mentionUserIds : undefined,
++        pictures.length > 0 ? pictures : undefined,
+       );
+ 
+       setBody("");
+       setMentionUserIds([]);
++      setPictures([]);
++      if (marked) setRange(EMPTY_RANGE);
+       // Drawing-state cleanup touches the SHARED singleton canvas + global store,
+       // so gate it on ownership: an inactive compare pane (captureAnnotation false)
+       // must NOT clear() the other pane's in-progress drawing or flip the global
+@@ -469,7 +514,22 @@ export function CommentInput({
+             {/* Inline timecode badge — show when timecode attached (normal mode) or in drawing mode */}
+             {hasTimecode && (timecodeAttached || drawingActive) && (
+               <span className="shrink-0 ml-2.5 mt-[9px] rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[11px] text-amber-400 leading-none select-none">
+-                {displayTime(playheadTime)}
++                {!marked
++                  ? displayTime(playheadTime)
++                  : range.out !== null
++                    ? formatRange(range.in!, range.out)
++                    : `${displayTime(range.in!)} –`}
++                {marked && (
++                  <button
++                    type="button"
++                    className="ml-1 -my-1 py-1 align-middle hover:text-amber-200"
++                    onClick={() => setRange(EMPTY_RANGE)}
++                    aria-label="Remove the interval"
++                    title="Remove the interval (Esc)"
++                  >
++                    <X className="h-3 w-3" />
++                  </button>
++                )}
+               </span>
+             )}
+             <textarea
+@@ -481,6 +541,12 @@ export function CommentInput({
+               value={body}
+               onChange={handleTextChange}
+               onKeyDown={handleKeyDown}
++              onPaste={(e) => {
++                const files = Array.from(e.clipboardData.files);
++                if (!allowPictures || files.length === 0) return;
++                e.preventDefault();
++                addPictures(files);
++              }}
+               onClick={() => {
+                 pauseVideo();
+                 onPauseVideo?.();
+@@ -502,6 +568,28 @@ export function CommentInput({
+           )}
+         </div>
+ 
++        {pictures.length > 0 && (
++          <ul className="mt-2 flex flex-wrap gap-1.5">
++            {pictures.map((file, i) => (
++              <li
++                key={`${file.name}-${i}`}
++                className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-bg-tertiary py-1 pl-2 pr-1 text-[11px] text-text-secondary"
++              >
++                <ImagePlus className="h-3 w-3 shrink-0" />
++                <span className="truncate">{file.name}</span>
++                <button
++                  type="button"
++                  onClick={() => setPictures((prev) => prev.filter((_, j) => j !== i))}
++                  className="shrink-0 rounded p-0.5 hover:text-text-primary"
++                  aria-label={`Remove ${file.name}`}
++                >
++                  <X className="h-3 w-3" />
++                </button>
++              </li>
++            ))}
++          </ul>
++        )}
++
+         {error && <p className="mt-1.5 text-xs text-red-400">{error}</p>}
+       </div>
+ 
+@@ -585,7 +673,11 @@ export function CommentInput({
+                       ? "text-amber-400 bg-amber-400/10"
+                       : "text-text-tertiary hover:bg-bg-tertiary hover:text-text-secondary",
+                   )}
+-                  onClick={() => setTimecodeAttached((p) => !p)}
++                  onClick={() => {
++                    // A note without a time has no interval either.
++                    if (timecodeAttached && marked) setRange(EMPTY_RANGE);
++                    setTimecodeAttached((p) => !p);
++                  }}
+                   title={
+                     timecodeAttached ? "Detach timecode" : "Attach timecode"
+                   }
+@@ -594,6 +686,29 @@ export function CommentInput({
+                 </button>
+               )}
+ 
++              {canRange &&
++                (["in", "out"] as const).map((end) => (
++                  <button
++                    key={end}
++                    type="button"
++                    className={cn(
++                      "h-7 w-7 flex items-center justify-center rounded-md font-mono text-sm transition-colors",
++                      range[end] !== null
++                        ? "text-amber-400 bg-amber-400/10"
++                        : "text-text-tertiary hover:bg-bg-tertiary hover:text-text-secondary",
++                    )}
++                    onClick={() => {
++                      clearLoopRange();
++                      setRange(end === "in" ? markIn(range, playheadTime) : markOut(range, playheadTime));
++                      if (end === "out") pauseVideo();
++                    }}
++                    aria-label={end === "in" ? "Mark interval start" : "Mark interval end"}
++                    title={end === "in" ? "Interval starts here (I)" : "Interval ends here (O)"}
++                  >
++                    {end === "in" ? "[" : "]"}
++                  </button>
++                ))}
++
+               {/* Draw annotation — hidden for audio */}
+               {canAnnotate && (
+                 <button
+@@ -603,13 +718,48 @@ export function CommentInput({
+                       ? "text-accent bg-accent/10"
+                       : "text-text-tertiary hover:bg-bg-tertiary hover:text-text-secondary",
+                   )}
+-                  onClick={() => toggleAnnotation()}
++                  onClick={() => {
++                    // The drawing is shown on the interval's first frame, so
++                    // it is made there.
++                    if (marked) seekTo(range.in!, true);
++                    toggleAnnotation();
++                  }}
+                   title="Draw annotation"
+                 >
+                   <Pencil className="h-4 w-4" />
+                 </button>
+               )}
+ 
++              {allowPictures && (
++                <>
++                  <input
++                    ref={fileRef}
++                    type="file"
++                    accept={PICTURE_TYPES.join(",")}
++                    multiple
++                    className="hidden"
++                    onChange={(e) => {
++                      addPictures(Array.from(e.target.files ?? []));
++                      e.target.value = "";
++                    }}
++                  />
++                  <button
++                    type="button"
++                    className={cn(
++                      "h-7 w-7 flex items-center justify-center rounded-md transition-colors",
++                      pictures.length > 0
++                        ? "text-accent bg-accent/10"
++                        : "text-text-tertiary hover:bg-bg-tertiary hover:text-text-secondary",
++                    )}
++                    onClick={() => fileRef.current?.click()}
++                    aria-label="Add a reference picture"
++                    title="Add a reference picture (or paste one)"
++                  >
++                    <ImagePlus className="h-4 w-4" />
++                  </button>
++                </>
++              )}
++
+               {/* Emoji */}
+               <div className="relative" ref={emojiRef}>
+                 <button
+diff --git a/apps/web/components/review/comment-panel.tsx b/apps/web/components/review/comment-panel.tsx
+index 5d80c6e..685af46 100644
+--- a/apps/web/components/review/comment-panel.tsx
++++ b/apps/web/components/review/comment-panel.tsx
+@@ -37,9 +37,11 @@ import {
+   FpsRequiredError,
+   type ExportFormat,
+ } from "@/lib/export-comments";
++import { formatRange } from "@/lib/review-range";
+ import { FpsPromptDialog } from "@/components/review/fps-prompt-dialog";
+ import { Avatar } from "@/components/shared/avatar";
+ import { CommentBody } from "@/lib/linkify";
++import { ClaudeSubmit } from "@/components/review/claude-submit";
+ 
+ // ─── Props ────────────────────────────────────────────────────────────────────
+ 
+@@ -436,6 +438,16 @@ function CommentItem({
+   const seekTo = onSeekToTimecode ?? storeSeekTo;
+   const setActiveAnnotation = useReviewStore((s) => s.setActiveAnnotation);
+   const showAnnotation = onShowAnnotation ?? setActiveAnnotation;
++  const playRange = useReviewStore((s) => s.playRange);
++  // Compare has its own transport and no repeat, so there it only seeks.
++  const jump = () => {
++    if (comment.timecode_start === null) return;
++    if (comment.timecode_end !== null && !onSeekToTimecode) {
++      playRange(comment.timecode_start, comment.timecode_end, !!comment.annotation);
++    } else {
++      seekTo(comment.timecode_start, true);
++    }
++  };
+   const setFocusedCommentId = useReviewStore((s) => s.setFocusedCommentId);
+   const itemRef = React.useRef<HTMLDivElement>(null);
+   const [showReplies, setShowReplies] = React.useState(true);
+@@ -515,7 +527,7 @@ function CommentItem({
+           comment.timecode_start !== null &&
+           comment.timecode_start !== undefined
+         ) {
+-          seekTo(comment.timecode_start, true);
++          jump();
+         }
+         showAnnotation(
+           comment.annotation ? comment.annotation.drawing_data : null,
+@@ -561,7 +573,7 @@ function CommentItem({
+                 <button
+                   className="inline-flex items-center gap-1 rounded-md bg-accent/15 px-1.5 py-0.5 text-[11px] font-mono text-accent hover:bg-accent/25 transition-colors"
+                   onClick={() => {
+-                    seekTo(comment.timecode_start!, true);
++                    jump();
+                     setFocusedCommentId(comment.id);
+                     if (comment.annotation) {
+                       showAnnotation(comment.annotation.drawing_data);
+@@ -570,11 +582,9 @@ function CommentItem({
+                   title="Jump to timecode"
+                 >
+                   <Clock className="h-2.5 w-2.5" />
+-                  {formatTime(comment.timecode_start)}
+-                  {comment.timecode_end !== null &&
+-                    comment.timecode_end !== undefined && (
+-                      <> — {formatTime(comment.timecode_end)}</>
+-                    )}
++                  {comment.timecode_end !== null && comment.timecode_end !== undefined
++                    ? formatRange(comment.timecode_start, comment.timecode_end)
++                    : formatTime(comment.timecode_start)}
+                 </button>
+               )}
+             {comment.annotation && (
+@@ -587,7 +597,7 @@ function CommentItem({
+                     comment.timecode_start !== null &&
+                     comment.timecode_start !== undefined
+                   ) {
+-                    seekTo(comment.timecode_start, true);
++                    jump();
+                   }
+                 }}
+                 title="Show annotation"
+@@ -638,6 +648,28 @@ function CommentItem({
+             </p>
+           )}
+ 
++          {!!comment.attachments?.length && (
++            <div className="mt-2 flex flex-wrap gap-1.5">
++              {comment.attachments.map((a) => (
++                <a
++                  key={a.id}
++                  href={a.url}
++                  download={a.file_name}
++                  onClick={(e) => e.stopPropagation()}
++                  title={a.file_name}
++                  className="block overflow-hidden rounded-md border border-border hover:border-white/30"
++                >
++                  {a.content_type.startsWith("image/") ? (
++                    // eslint-disable-next-line @next/next/no-img-element
++                    <img src={a.url} alt={a.file_name} className="h-16 w-auto max-w-[160px] object-cover" />
++                  ) : (
++                    <span className="block max-w-[160px] truncate px-2 py-1 text-[11px] text-text-secondary">{a.file_name}</span>
++                  )}
++                </a>
++              ))}
++            </div>
++          )}
++
+           {/* Reactions row */}
+           {reactionGroups.length > 0 && (
+             <div className="mt-2 flex flex-wrap gap-1">
+@@ -905,6 +937,7 @@ export function CommentPanel({
+ 
+     // Filter by annotations
+     if (filters.annotations) list = list.filter((c) => c.annotation !== null);
++    if (filters.attachments) list = list.filter((c) => !!c.attachments?.length);
+ 
+     // Search
+     if (searchQuery.trim()) {
+@@ -1007,6 +1040,7 @@ export function CommentPanel({
+   return (
+     <>
+     <div className={cn("flex flex-col flex-1 min-h-0", className)}>
++      <ClaudeSubmit assetId={currentAsset?.id} versionId={currentVersion?.id} commentCount={comments.length} />
+       {/* ─── Toolbar ──────────────────────────────────────────────── */}
+       <div className="flex items-center justify-between px-4 py-2.5 shrink-0">
+         {/* Visibility dropdown */}
+diff --git a/apps/web/components/review/compare/use-synced-transport.ts b/apps/web/components/review/compare/use-synced-transport.ts
+index b2ff3e6..7946bac 100644
+--- a/apps/web/components/review/compare/use-synced-transport.ts
++++ b/apps/web/components/review/compare/use-synced-transport.ts
+@@ -1,5 +1,6 @@
+ 'use client'
+ 
++import { originalTime, seekOriginal } from '@/lib/stream-time'
+ import * as React from 'react'
+ import { useVideoPlayer } from '@/hooks/use-video-player'
+ import {
+@@ -34,18 +35,18 @@ export function applySideState(
+     // move is within the one-frame tolerance below, which a one-frame step
+     // always is. Aim at the middle of this side's own frame (pausedTol is its
+     // frame length), never an edge, whatever frame rate the timecode follows.
+-    if (force) { video.currentTime = frameMiddle(expected, pausedTol, side.duration); return }
++    if (force) { seekOriginal(video, frameMiddle(expected, pausedTol, side.duration)); return }
+     // Correct only past ~one frame. A paused seek snaps currentTime to the
+     // nearest decodable frame, which is essentially never exactly `expected`;
+     // a sub-frame threshold (the old 1ms) re-issued the seek on every rAF
+     // forever — decoder thrash on the exact paused-frame-inspection workflow
+     // compare exists for. One frame is display-accurate (you can't show a
+     // fractional frame) and lets a freshly-loaded pane still snap into place.
+-    if (driftedBeyond(expected, video.currentTime, pausedTol)) video.currentTime = expected
++    if (driftedBeyond(expected, originalTime(video), pausedTol)) seekOriginal(video, expected)
+     return
+   }
+   if (video.paused) Promise.resolve(video.play()).catch(() => {})
+-  if (driftedBeyond(expected, video.currentTime)) video.currentTime = expected
++  if (driftedBeyond(expected, originalTime(video))) seekOriginal(video, expected)
+ }
+ 
+ export interface MasterSample { mediaTime: number; offset: number }
+@@ -158,7 +159,7 @@ export function useSyncedTransport({ urlA, urlB, timingA, timingB, audibleSide =
+         const next = computeNextT(
+           tRef.current,
+           dt,
+-          masterActive ? { mediaTime: el.currentTime, offset: timing.offset } : null,
++          masterActive ? { mediaTime: originalTime(el), offset: timing.offset } : null,
+           totalRef.current,
+         )
+         tRef.current = next
+diff --git a/apps/web/components/review/progress-bar.tsx b/apps/web/components/review/progress-bar.tsx
+index cee6547..7c7338d 100644
+--- a/apps/web/components/review/progress-bar.tsx
++++ b/apps/web/components/review/progress-bar.tsx
+@@ -6,6 +6,9 @@ import Hls from 'hls.js'
+ import { cn, formatTimecode } from '@/lib/utils'
+ import { useReviewStore } from '@/stores/review-store'
+ import type { Comment } from '@/types'
++import { dragEnd, formatRange } from '@/lib/review-range'
++import { measureStreamDelay, seekOriginal } from '@/lib/stream-time'
++import { frameStep } from '@/lib/compare-time'
+ import { Avatar } from '@/components/shared/avatar'
+ 
+ // ─── Avatar helpers ───────────────────────────────────────────────────────────
+@@ -33,6 +36,7 @@ interface ProgressBarProps {
+   videoRef?: React.RefObject<HTMLVideoElement | null>
+   streamUrl?: string | null
+   onSeek: (time: number) => void
++  fps?: number | null
+   className?: string
+ }
+ 
+@@ -68,6 +72,7 @@ function useFramePreview(streamUrl: string | null | undefined) {
+ 
+     const onReady = () => {
+       readyRef.current = true
++      measureStreamDelay(video)
+     }
+ 
+     video.addEventListener('loadeddata', onReady)
+@@ -129,7 +134,7 @@ function useFramePreview(streamUrl: string | null | undefined) {
+     // Debounce: if already seeking, skip
+     if (seekResolveRef.current) return
+     seekResolveRef.current = () => {}
+-    video.currentTime = Math.max(0, time)
++    seekOriginal(video, Math.max(0, time))
+   }, [])
+ 
+   const clearPreview = useCallback(() => {
+@@ -170,6 +175,7 @@ function CommentMarker({
+   const setFocusedCommentId = useReviewStore((s) => s.setFocusedCommentId)
+   const setActiveAnnotation = useReviewStore((s) => s.setActiveAnnotation)
+   const seekTo = useReviewStore((s) => s.seekTo)
++  const playRange = useReviewStore((s) => s.playRange)
+   const [tooltipPos, setTooltipPos] = useState<{ left: number; top: number } | null>(null)
+ 
+   // Recalculate tooltip position when hovered to avoid viewport clipping
+@@ -187,8 +193,10 @@ function CommentMarker({
+   }, [isHovered])
+ 
+   const handleClick = useCallback(() => {
++    const hasDrawing = !!(comment as any).annotation?.drawing_data
+     if (comment.timecode_start !== null) {
+-      seekTo(comment.timecode_start, true)
++      if (comment.timecode_end !== null) playRange(comment.timecode_start, comment.timecode_end, hasDrawing)
++      else seekTo(comment.timecode_start, true)
+     }
+     setFocusedCommentId(comment.id)
+     if ((comment as any).annotation?.drawing_data) {
+@@ -196,7 +204,7 @@ function CommentMarker({
+     } else {
+       setActiveAnnotation(null)
+     }
+-  }, [comment, seekTo, setFocusedCommentId, setActiveAnnotation])
++  }, [comment, seekTo, playRange, setFocusedCommentId, setActiveAnnotation])
+ 
+   return (
+     <div
+@@ -244,7 +252,9 @@ function CommentMarker({
+               <span className="text-xs font-medium text-white truncate">{authorName}</span>
+               {comment.timecode_start !== null && (
+                 <span className="ml-auto text-[10px] font-mono text-indigo-400 bg-indigo-500/10 px-1.5 py-0.5 rounded">
+-                  {formatTimecode(comment.timecode_start)}
++                  {comment.timecode_end !== null
++                    ? formatRange(comment.timecode_start, comment.timecode_end)
++                    : formatTimecode(comment.timecode_start)}
+                 </span>
+               )}
+             </div>
+@@ -272,6 +282,7 @@ export function ProgressBar({
+   comments = [],
+   streamUrl,
+   onSeek,
++  fps,
+   className,
+ }: ProgressBarProps) {
+   const trackRef = useRef<HTMLDivElement>(null)
+@@ -281,6 +292,9 @@ export function ProgressBar({
+   const [hoverX, setHoverX] = useState(0)
+   const [hoveredCommentId, setHoveredCommentId] = useState<string | null>(null)
+   const focusedCommentId = useReviewStore((s) => s.focusedCommentId)
++  const range = useReviewStore((s) => s.range)
++  const setRange = useReviewStore((s) => s.setRange)
++  const isDrawingMode = useReviewStore((s) => s.isDrawingMode)
+ 
+   const { previewImage, seekPreview, clearPreview } = useFramePreview(streamUrl)
+ 
+@@ -384,9 +398,9 @@ export function ProgressBar({
+     [endDrag],
+   )
+ 
+-  // Separate timecoded comments
++  // An interval note has its avatar at its start, as well as its band.
+   const pointMarkers = comments.filter(
+-    (c) => c.timecode_start !== null && c.timecode_end === null && !c.resolved,
++    (c) => c.timecode_start !== null && !c.resolved,
+   )
+   const rangeMarkers = comments.filter(
+     (c) => c.timecode_start !== null && c.timecode_end !== null && !c.resolved,
+@@ -437,7 +451,11 @@ export function ProgressBar({
+           return (
+             <div
+               key={c.id}
+-              className="absolute inset-y-0 bg-yellow-400/40 rounded-full pointer-events-none"
++              data-testid="range-band"
++              className={cn(
++                'absolute inset-y-0 rounded-full pointer-events-none',
++                focusedCommentId === c.id ? 'bg-yellow-400 z-[1]' : 'bg-yellow-400/40',
++              )}
+               style={{
+                 left: `${left}%`,
+                 width: `${right - left}%`,
+@@ -455,6 +473,65 @@ export function ProgressBar({
+           }}
+         />
+ 
++        {/* The interval being marked, with an end to drag on each side */}
++        {range.in !== null && range.out !== null && (
++          <div
++            data-testid="marked-range"
++            className="absolute -inset-y-0.5 bg-amber-400/60 pointer-events-none z-[2]"
++            style={{
++              left: `${timeToPercent(range.in)}%`,
++              width: `${timeToPercent(range.out) - timeToPercent(range.in)}%`,
++            }}
++          />
++        )}
++        {(['in', 'out'] as const).map((end) => {
++          const at = range[end]
++          if (at === null) return null
++          const move = (t: number) => {
++            const next = dragEnd(range, end, t, fps, duration)
++            setRange(next)
++            onSeek(next[end]!)
++          }
++          return (
++            <div
++              key={end}
++              role="slider"
++              tabIndex={isDrawingMode ? -1 : 0}
++              aria-label={end === 'in' ? 'Interval start' : 'Interval end'}
++              aria-valuemin={0}
++              aria-valuemax={duration}
++              aria-valuenow={at}
++              // A drawing belongs to the start frame, so the ends hold still
++              // while one is being made.
++              className={cn(
++                'absolute -top-1.5 -bottom-2.5 w-5 -translate-x-1/2 z-20 flex justify-center cursor-ew-resize touch-none',
++                isDrawingMode && 'pointer-events-none',
++              )}
++              style={{ left: `${timeToPercent(at)}%` }}
++              onPointerDown={(e) => {
++                e.stopPropagation()
++                if (e.button !== 0) return
++                e.currentTarget.setPointerCapture?.(e.pointerId)
++              }}
++              onPointerMove={(e) => {
++                e.stopPropagation()
++                if (e.currentTarget.hasPointerCapture?.(e.pointerId)) move(getTimeFromEvent(e.clientX))
++              }}
++              onPointerUp={(e) => e.stopPropagation()}
++              onPointerCancel={(e) => e.stopPropagation()}
++              onLostPointerCapture={(e) => e.stopPropagation()}
++              onKeyDown={(e) => {
++                if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
++                e.preventDefault()
++                e.stopPropagation()
++                move(at + (e.key === 'ArrowLeft' ? -1 : 1) * frameStep(fps) * (e.shiftKey ? 10 : 1))
++              }}
++            >
++              <span className="h-full w-1 rounded-full bg-amber-400" />
++            </div>
++          )
++        })}
++
+         {/* Playhead thumb */}
+         <div
+           className="absolute top-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-accent shadow-lg opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/progress:opacity-100 transition-opacity pointer-events-none z-10"
+diff --git a/apps/web/components/review/version-switcher.tsx b/apps/web/components/review/version-switcher.tsx
+index 01a5975..283fe25 100644
+--- a/apps/web/components/review/version-switcher.tsx
++++ b/apps/web/components/review/version-switcher.tsx
+@@ -267,7 +267,7 @@ export function VersionSwitcher({
+ 
+   return (
+     <div className={cn('flex items-center gap-1.5', className)}>
+-      <span className="text-xs text-text-tertiary shrink-0">Version:</span>
++      <span className="text-xs text-text-tertiary shrink-0 max-sm:hidden">Version:</span>
+       <DropdownMenu.Root
+         open={menuOpen}
+         onOpenChange={(open) => {
+diff --git a/apps/web/components/review/video-player.tsx b/apps/web/components/review/video-player.tsx
+index 0625a5e..844b2d4 100644
+--- a/apps/web/components/review/video-player.tsx
++++ b/apps/web/components/review/video-player.tsx
+@@ -13,6 +13,8 @@ import {
+   Check,
+   Repeat,
+   MoreHorizontal,
++  Camera,
++  Frame,
+ } from "lucide-react";
+ import { cn, formatTime, formatTimecode, formatFrames } from "@/lib/utils";
+ import { renderedMediaBox } from "@/lib/media-frame";
+@@ -23,6 +25,11 @@ import { useShuttle } from "@/hooks/use-shuttle";
+ import { useMediaQuery, MEDIA_SM } from "@/hooks/use-media-query";
+ import { useReview } from "./review-provider";
+ import { ProgressBar } from "./progress-bar";
++import { frameMidTime, frameStepTime } from "@/lib/compare-time";
++import { markIn, markOut, rangeEndEdge, EMPTY_RANGE } from "@/lib/review-range";
++import { originalTime, toOriginal } from "@/lib/stream-time";
++import { safeZonesFor } from "@/lib/safe-zones";
++import { saveStill } from "@/lib/save-still";
+ import type { Comment } from "@/types";
+ 
+ // ─── Types ────────────────────────────────────────────────────────────────────
+@@ -152,6 +159,9 @@ export function VideoPlayer({
+     setActiveAnnotation,
+     seekTarget,
+     currentVersion,
++    currentAsset,
++    loopRange,
++    clearLoopRange,
+   } = useReviewStore();
+   const { registerPauseHandler, registerTogglePlayHandler } = useReview();
+   const [timeFormatOpen, setTimeFormatOpen] = useState(false);
+@@ -164,6 +174,25 @@ export function VideoPlayer({
+   // the secondary ones move behind an overflow menu and the primary ones get a
+   // 44px touch target instead of 28px.
+   const compact = !useMediaQuery(MEDIA_SM);
++  const fps = currentVersion?.files?.[0]?.fps;
++  // Undefined falls back to the formatters' own 24.
++  const fileSeconds = currentVersion?.files?.[0]?.duration_seconds;
++  const shownFps = fps ? Math.round(fps) : undefined;
++
++  const [guideId, setGuideId] = useState<string | null>(null);
++  const [guidesOpen, setGuidesOpen] = useState(false);
++  // No toast: share pages mount this player without a toast provider.
++  const [stillFailed, setStillFailed] = useState(false);
++  const guidesRef = useRef<HTMLDivElement>(null);
++  const zones = safeZonesFor(mediaAspect);
++  const guide = zones.find((z) => z.id === guideId) ?? null;
++  // G brings back the guide that was on last.
++  const lastGuideRef = useRef<string | null>(null);
++  const pickGuide = useCallback((id: string | null) => {
++    if (id) lastGuideRef.current = id;
++    setGuideId(id);
++    setGuidesOpen(false);
++  }, []);
+   const [overflowOpen, setOverflowOpen] = useState(false);
+   // The Quality row in the overflow menu swaps the menu's rows for the list of
+   // rungs; the menu starts on its own rows each time it opens.
+@@ -195,6 +224,17 @@ export function VideoPlayer({
+     if (!overflowOpen) setQualityListOpen(false);
+   }, [overflowOpen]);
+ 
++  useEffect(() => {
++    if (!guidesOpen) return;
++    const onDown = (e: PointerEvent) => {
++      if (guidesRef.current?.contains(e.target as Node)) return;
++      setGuidesOpen(false);
++      if (stageRef.current?.contains(e.target as Node)) swallowStageClickRef.current = true;
++    };
++    document.addEventListener("pointerdown", onDown);
++    return () => document.removeEventListener("pointerdown", onDown);
++  }, [guidesOpen]);
++
+   // Close time format dropdown on outside click
+   useEffect(() => {
+     if (!timeFormatOpen) return;
+@@ -216,13 +256,13 @@ export function VideoPlayer({
+   function displayTime(seconds: number): string {
+     switch (timeFormat) {
+       case "frames":
+-        return formatFrames(seconds);
++        return formatFrames(seconds, shownFps);
+       case "standard":
+         return formatTime(seconds);
+       case "timecode":
+-        return formatTimecode(seconds);
++        return formatTimecode(seconds, shownFps);
+       default:
+-        return formatTimecode(seconds);
++        return formatTimecode(seconds, shownFps);
+     }
+   }
+ 
+@@ -346,6 +386,72 @@ export function VideoPlayer({
+     pause();
+   }, [seekTarget, pause]);
+ 
++  // Clicking an interval note without a drawing plays it at once (a drawing
++  // belongs to the first frame, so that note waits there for play).
++  const handledPlayRef = useRef<number | null>(null);
++  const startPlayback = player.play;
++  useEffect(() => {
++    if (!loopRange || !seekTarget || seekTarget.pause || handledPlayRef.current === seekTarget.id) return;
++    handledPlayRef.current = seekTarget.id;
++    pause();
++    startPlayback();
++  }, [loopRange, seekTarget, pause, startPlayback]);
++
++  useEffect(() => {
++    if (isPlaying && loopRange && currentTime >= rangeEndEdge(loopRange.end, fps) - 1e-3) {
++      seek(loopRange.start);
++    }
++  }, [isPlaying, loopRange, currentTime, fps, seek]);
++
++  // An interval that ends on the last frame never gets past its end; the
++  // video stops there instead. The Loop button repeats the whole video here.
++  useEffect(() => {
++    const video = videoRef.current;
++    if (!video) return;
++    const onEnded = () => {
++      const part = useReviewStore.getState().loopRange;
++      if (!part && !loop) return;
++      seek(part ? part.start : 0);
++      startPlayback();
++    };
++    video.addEventListener("ended", onEnded);
++    return () => video.removeEventListener("ended", onEnded);
++  }, [videoRef, streamUrl, loop, seek, startPlayback]);
++
++  // A pause can stop the clock a hair before the picture already on screen, one
++  // frame off the timecode a note then gets. Settle both on the same frame.
++  useEffect(() => {
++    const video = videoRef.current;
++    if (!video || !fps) return;
++    const onPause = () => {
++      if (video.ended || video.seeking) return;
++      seek(frameMidTime(originalTime(video), fps, toOriginal(video, video.duration)));
++    };
++    video.addEventListener("pause", onPause);
++    return () => video.removeEventListener("pause", onPause);
++  }, [videoRef, streamUrl, fps, seek]);
++
++  // Going somewhere outside the repeated interval ends the repeat.
++  const userSeek = useCallback(
++    (time: number) => {
++      const part = useReviewStore.getState().loopRange;
++      if (part && (time < part.start - 1e-3 || time > rangeEndEdge(part.end, fps))) clearLoopRange();
++      seek(time);
++    },
++    [seek, clearLoopRange, fps],
++  );
++
++  // The button shows either repeat, and turns off whichever is on.
++  const looping = loop || !!loopRange;
++  const toggleLoop = useCallback(() => {
++    if (useReviewStore.getState().loopRange) {
++      clearLoopRange();
++      setLoop(false);
++    } else {
++      setLoop((p) => !p);
++    }
++  }, [clearLoopRange]);
++
+   // And the toggle, for the mobile comment sheet's play/pause button, so it
+   // gets the same first-tap retry and pause disarm as this player's own.
+   useEffect(() => registerTogglePlayHandler(togglePlay), [registerTogglePlayHandler, togglePlay]);
+@@ -386,6 +492,19 @@ export function VideoPlayer({
+       // direction, so a held key's auto-repeat is ignored, and so is a
+       // browser or app shortcut such as Cmd+K or Ctrl+L.
+       const shuttleKey = !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey;
++      const modified = e.metaKey || e.ctrlKey || e.altKey;
++      const step = (dir: -1 | 1) => {
++        const video = videoRef.current;
++        // The sound can run past the last picture: the file's own length wins.
++        const total = video ? Math.min(toOriginal(video, video.duration) || 0, fileSeconds || Infinity) : 0;
++        if (!video || !total) return;
++        pause();
++        // The element's own time: a held key steps faster than React renders.
++        let t = originalTime(video);
++        for (let i = 0; i < (e.shiftKey ? 10 : 1); i++) t = frameStepTime(t, dir, fps, total);
++        setActiveAnnotation(null);
++        userSeek(t);
++      };
+ 
+       switch (e.code) {
+         case "Space":
+@@ -393,12 +512,14 @@ export function VideoPlayer({
+           togglePlay();
+           break;
+         case "ArrowLeft":
++          if (modified) return;
+           e.preventDefault();
+-          seek(currentTimeRef.current - 5);
++          step(-1);
+           break;
+         case "ArrowRight":
++          if (modified) return;
+           e.preventDefault();
+-          seek(currentTimeRef.current + 5);
++          step(1);
+           break;
+         case "KeyJ":
+           if (shuttleKey) {
+@@ -414,12 +535,50 @@ export function VideoPlayer({
+         case "KeyL":
+           if (shuttleKey) shuttleForward();
+           break;
++        case "KeyI":
++        case "KeyO": {
++          if (!shuttleKey) break;
++          const store = useReviewStore.getState();
++          const now = videoRef.current ? originalTime(videoRef.current) : currentTimeRef.current;
++          const isIn = e.code === "KeyI";
++          if (e.shiftKey) {
++            const target = isIn ? store.range.in : store.range.out;
++            if (target !== null) {
++              pause();
++              userSeek(target);
++            }
++            break;
++          }
++          clearLoopRange();
++          store.setRange(isIn ? markIn(store.range, now) : markOut(store.range, now));
++          if (!isIn) pause();
++          break;
++        }
++        case "Escape":
++          useReviewStore.getState().setRange(EMPTY_RANGE);
++          clearLoopRange();
++          break;
++        case "KeyC":
++          if (!shuttleKey) break;
++          e.preventDefault(); // or the "c" lands in the box it focuses
++          pause();
++          useReviewStore.getState().requestCompose();
++          break;
++        case "KeyF":
++          if (shuttleKey && containerRef.current) toggleFullscreen(containerRef.current);
++          break;
++        case "KeyM":
++          if (shuttleKey) toggleMute();
++          break;
++        case "KeyG":
++          if (shuttleKey) pickGuide(guide ? null : (zones.find((z) => z.id === lastGuideRef.current) ?? zones[0]).id);
++          break;
+       }
+     };
+ 
+     window.addEventListener("keydown", handleKeyDown);
+     return () => window.removeEventListener("keydown", handleKeyDown);
+-  }, [togglePlay, shuttleForward, shuttleReverse, setActiveAnnotation, seek, isDrawingMode]);
++  }, [togglePlay, shuttleForward, shuttleReverse, setActiveAnnotation, isDrawingMode, pause, userSeek, clearLoopRange, toggleFullscreen, toggleMute, pickGuide, guide, zones, fps, fileSeconds, videoRef]);
+ 
+   const handleContainerClick = useCallback(() => {
+     if (swallowStageClickRef.current) {
+@@ -437,6 +596,24 @@ export function VideoPlayer({
+     }
+   }, [toggleFullscreen]);
+ 
++  const handleStill = useCallback(() => {
++    const video = videoRef.current;
++    if (!video) return;
++    setStillFailed(false);
++    // A share link (initialStreamUrl) has no login to ask for the original with.
++    const original = initialStreamUrl || !versionId
++      ? undefined
++      : () => api
++          .get<StreamUrlResponse>(`/assets/${assetId}/stream?download=true&rendition=original&version_id=${versionId}`)
++          .then((r) => r.url);
++    saveStill(video, currentAsset?.name ?? "still", fps, original).catch(() => setStillFailed(true));
++  }, [videoRef, currentAsset, fps, initialStreamUrl, versionId, assetId]);
++  useEffect(() => {
++    if (!stillFailed) return;
++    const timer = setTimeout(() => setStillFailed(false), 4000);
++    return () => clearTimeout(timer);
++  }, [stillFailed]);
++
+   // In reverse the button shows, and so steps, the reverse speed.
+   const handleSpeedCycle = useCallback(() => {
+     if (reverseRate) {
+@@ -536,6 +713,27 @@ export function VideoPlayer({
+             {overlay}
+           </VideoFrameConstraint>
+         )}
++
++        {stillFailed && (
++          <p role="status" className="absolute inset-x-0 bottom-3 text-center text-sm text-red-400 pointer-events-none">
++            Could not save this frame
++          </p>
++        )}
++
++        {guide && (
++          <VideoFrameConstraint videoRef={videoRef}>
++            <div
++              data-testid="safe-zone"
++              className="absolute pointer-events-none border border-dashed border-white/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]"
++              style={{
++                top: `${guide.top}%`,
++                right: `${guide.right}%`,
++                bottom: `${guide.bottom}%`,
++                left: `${guide.left}%`,
++              }}
++            />
++          </VideoFrameConstraint>
++        )}
+       </div>
+ 
+       {/* Progress bar */}
+@@ -546,7 +744,8 @@ export function VideoPlayer({
+           buffered={buffered}
+           comments={comments}
+           streamUrl={streamUrl}
+-          onSeek={seek}
++          onSeek={userSeek}
++          fps={fps}
+         />
+       </div>
+ 
+@@ -578,14 +777,16 @@ export function VideoPlayer({
+             {!compact && (
+               <>
+             <button
+-              onClick={() => setLoop((p) => !p)}
++              onClick={toggleLoop}
+               className={cn(
+                 "flex h-7 w-7 items-center justify-center rounded transition-colors",
+-                loop
++                looping
+                   ? "text-accent bg-accent/10"
+                   : "text-text-tertiary hover:text-text-secondary hover:bg-bg-hover",
+               )}
+               aria-label="Loop"
++              aria-pressed={looping}
++              title={loopRange ? "Stop repeating this note's part" : "Loop"}
+             >
+               <Repeat className="h-4 w-4" />
+             </button>
+@@ -675,6 +876,48 @@ export function VideoPlayer({
+         {/* Right: extra controls, Quality, Fullscreen */}
+         <div className="flex items-center gap-2">
+           {transportExtra && !isFullscreen && transportExtra({ compact })}
++          {!compact && (
++            <>
++              <button
++                onClick={handleStill}
++                className="flex h-7 w-7 items-center justify-center rounded text-text-tertiary hover:text-text-primary hover:bg-bg-hover transition-colors"
++                aria-label="Save this frame as a picture"
++                title="Save this frame as a picture"
++              >
++                <Camera className="h-4 w-4" />
++              </button>
++              <div className="relative" ref={guidesRef}>
++                <button
++                  onClick={() => setGuidesOpen((p) => !p)}
++                  className={cn(
++                    "flex h-7 w-7 items-center justify-center rounded transition-colors",
++                    guide
++                      ? "text-accent bg-accent/10"
++                      : "text-text-tertiary hover:text-text-primary hover:bg-bg-hover",
++                  )}
++                  aria-label="Safe zones"
++                  aria-expanded={guidesOpen}
++                  title="Safe zones (G)"
++                >
++                  <Frame className="h-4 w-4" />
++                </button>
++                {guidesOpen && (
++                  <div className="absolute bottom-full right-0 mb-2 z-50 w-44 rounded-xl border border-border bg-bg-elevated shadow-2xl py-1.5">
++                    {[{ id: null, label: "Off" }, ...zones].map((z) => (
++                      <button
++                        key={z.label}
++                        onClick={() => pickGuide(z.id)}
++                        className="flex w-full items-center justify-between px-3 py-2 text-[13px] text-text-secondary hover:bg-bg-hover transition-colors"
++                      >
++                        {z.label}
++                        {(guide?.id ?? null) === z.id && <Check className="h-4 w-4 text-accent" />}
++                      </button>
++                    ))}
++                  </div>
++                )}
++              </div>
++            </>
++          )}
+           {compact && (
+             <div className="relative" ref={overflowRef}>
+               <button
+@@ -711,11 +954,11 @@ export function VideoPlayer({
+                   ) : (
+                     <>
+                       <button
+-                        onClick={() => { setLoop((v) => !v); setOverflowOpen(false); }}
++                        onClick={() => { toggleLoop(); setOverflowOpen(false); }}
+                         className="flex h-11 w-full items-center justify-between px-3 text-[13px] text-text-secondary hover:bg-bg-hover transition-colors"
+                       >
+                         Loop
+-                        {loop && <Check className="h-4 w-4 text-accent" />}
++                        {looping && <Check className="h-4 w-4 text-accent" />}
+                       </button>
+                       <button
+                         onClick={() => { handleSpeedCycle(); }}
+diff --git a/apps/web/hooks/use-comments.ts b/apps/web/hooks/use-comments.ts
+index 7e9ad98..a2c1da0 100644
+--- a/apps/web/hooks/use-comments.ts
++++ b/apps/web/hooks/use-comments.ts
+@@ -4,12 +4,22 @@ import useSWR from 'swr'
+ import { api } from '@/lib/api'
+ import type { Comment, Annotation, CommentReaction } from '@/types'
+ 
++/** A file on a comment, as the API sends it. */
++export interface CommentPicture {
++  id: string
++  file_name: string
++  file_size: number
++  content_type: string
++  url: string
++}
++
+ // ─── Extended comment type with nested data ───────────────────────────────────
+ 
+ export interface CommentWithReplies extends Comment {
+   replies: CommentWithReplies[]
+   annotation: Annotation | null
+   reactions: CommentReaction[]
++  attachments?: CommentPicture[]
+   author: {
+     id: string
+     name: string
+diff --git a/apps/web/hooks/use-shuttle.ts b/apps/web/hooks/use-shuttle.ts
+index 4740bf6..600acda 100644
+--- a/apps/web/hooks/use-shuttle.ts
++++ b/apps/web/hooks/use-shuttle.ts
+@@ -1,6 +1,7 @@
+ 'use client'
+ 
+ import { useCallback, useEffect, useRef, useState } from 'react'
++import { originalTime } from '@/lib/stream-time'
+ import type { UseVideoPlayerReturn } from './use-video-player'
+ 
+ /** The speeds J and L step through on each press, as in an edit suite. */
+@@ -107,7 +108,7 @@ export function useShuttle(player: ShuttlePlayer): UseShuttleReturn {
+       cancelAnimationFrame(rafRef.current)
+       video.removeEventListener('play', stop)
+       video.removeEventListener('emptied', onEmptied)
+-      if (!sourceChanged) seek(video.currentTime)
++      if (!sourceChanged) seek(originalTime(video))
+     }
+   }, [reverseRate, videoRef, seek])
+ 
+diff --git a/apps/web/hooks/use-video-player.ts b/apps/web/hooks/use-video-player.ts
+index c5bf20f..1d26c0b 100644
+--- a/apps/web/hooks/use-video-player.ts
++++ b/apps/web/hooks/use-video-player.ts
+@@ -2,6 +2,9 @@
+ 
+ import Hls, { type Level } from 'hls.js'
+ import { useCallback, useEffect, useRef, useState } from 'react'
++import {
++  forgetStreamDelay, measureStreamDelay, originalTime, seekOriginal, toOriginal,
++} from '@/lib/stream-time'
+ import { useReviewStore } from '@/stores/review-store'
+ import { hlsStartConfig, saveBandwidth } from '@/lib/hls-bandwidth'
+ 
+@@ -115,7 +118,7 @@ export function useVideoPlayer(
+     syncIntervalRef.current = setInterval(() => {
+       const video = videoRef.current
+       if (video && !video.paused) {
+-        setPlayheadTime(video.currentTime)
++        setPlayheadTime(originalTime(video))
+       }
+     }, 250)
+     return () => {
+@@ -144,7 +147,7 @@ export function useVideoPlayer(
+       const onFrame = (_now: number, meta: { mediaTime: number }) => {
+         if (stopped) return
+         lastFrameRef.current = performance.now()
+-        setCurrentTime(meta.mediaTime)
++        setCurrentTime(toOriginal(video, meta.mediaTime))
+         handle = video.requestVideoFrameCallback!(onFrame)
+       }
+       handle = video.requestVideoFrameCallback(onFrame)
+@@ -157,7 +160,7 @@ export function useVideoPlayer(
+     const tick = () => {
+       if (stopped) return
+       lastFrameRef.current = performance.now()
+-      setCurrentTime(video.currentTime)
++      setCurrentTime(originalTime(video))
+       raf = requestAnimationFrame(tick)
+     }
+     raf = requestAnimationFrame(tick)
+@@ -177,7 +180,7 @@ export function useVideoPlayer(
+     // Allow seek even if duration isn't fully resolved yet (NaN/0)
+     if (dur && Number.isFinite(dur)) {
+       const clamped = Math.max(0, Math.min(seekTarget.time, dur))
+-      video.currentTime = clamped
++      seekOriginal(video, clamped)
+       setCurrentTime(clamped)
+       if (seekTarget.pause) {
+         cancelPlayRetry()
+@@ -190,7 +193,7 @@ export function useVideoPlayer(
+         const d = video.duration
+         if (d && Number.isFinite(d)) {
+           const clamped = Math.max(0, Math.min(seekTarget.time, d))
+-          video.currentTime = clamped
++          seekOriginal(video, clamped)
+           setCurrentTime(clamped)
+           if (seekTarget.pause) {
+             cancelPlayRetry()
+@@ -237,9 +240,16 @@ export function useVideoPlayer(
+     setError(null)
+     setIsLoading(true)
+ 
++    forgetStreamDelay(video)
++    const onLoadedData = () => {
++      measureStreamDelay(video)
++      setDuration(toOriginal(video, video.duration))
++    }
++    video.addEventListener('loadeddata', onLoadedData)
++
+     const onLoadedMetadata = () => {
+       video.playbackRate = playbackRateRef.current
+-      setDuration(video.duration)
++      setDuration(toOriginal(video, video.duration))
+       setIsLoading(false)
+     }
+ 
+@@ -253,11 +263,11 @@ export function useVideoPlayer(
+       // and the 300 ms threshold covers a hidden tab, where neither
+       // requestVideoFrameCallback nor requestAnimationFrame fires.
+       if (video.paused || performance.now() - lastFrameRef.current > 300) {
+-        setCurrentTime(video.currentTime)
++        setCurrentTime(originalTime(video))
+       }
+       // Update buffered end
+       if (video.buffered.length > 0) {
+-        setBuffered(video.buffered.end(video.buffered.length - 1))
++        setBuffered(toOriginal(video, video.buffered.end(video.buffered.length - 1)))
+       }
+     }
+ 
+@@ -268,8 +278,8 @@ export function useVideoPlayer(
+     // is throttled and can drop this last value.
+     const onPause = () => {
+       setIsPlaying(false)
+-      setCurrentTime(video.currentTime)
+-      if (!detached) setPlayheadTime(video.currentTime)
++      setCurrentTime(originalTime(video))
++      if (!detached) setPlayheadTime(originalTime(video))
+     }
+     const onWaiting = () => setIsLoading(true)
+     const onCanPlay = () => setIsLoading(false)
+@@ -279,7 +289,7 @@ export function useVideoPlayer(
+     }
+     const onEnded = () => {
+       setIsPlaying(false)
+-      if (!detached) setPlayheadTime(video.duration)
++      if (!detached) setPlayheadTime(toOriginal(video, video.duration))
+     }
+     const onError = () => {
+       setIsLoading(false)
+@@ -287,7 +297,7 @@ export function useVideoPlayer(
+     }
+     const onProgress = () => {
+       if (video.buffered.length > 0) {
+-        setBuffered(video.buffered.end(video.buffered.length - 1))
++        setBuffered(toOriginal(video, video.buffered.end(video.buffered.length - 1)))
+       }
+     }
+ 
+@@ -371,6 +381,7 @@ export function useVideoPlayer(
+       video.removeEventListener('canplay', onCanPlay)
+       video.removeEventListener('volumechange', onVolumeChange)
+       video.removeEventListener('ended', onEnded)
++      video.removeEventListener('loadeddata', onLoadedData)
+       video.removeEventListener('error', onError)
+       video.removeEventListener('progress', onProgress)
+ 
+@@ -426,7 +437,7 @@ export function useVideoPlayer(
+     const video = videoRef.current
+     if (!video) return
+     const clamped = Math.max(0, Math.min(time, video.duration || 0))
+-    video.currentTime = clamped
++    seekOriginal(video, clamped)
+     setCurrentTime(clamped)
+     if (!detached) setPlayheadTime(clamped)
+   }, [setPlayheadTime, detached])
+diff --git a/apps/web/lib/__tests__/review-range.test.ts b/apps/web/lib/__tests__/review-range.test.ts
+new file mode 100644
+index 0000000..48d943c
+--- /dev/null
++++ b/apps/web/lib/__tests__/review-range.test.ts
+@@ -0,0 +1,28 @@
++import { describe, expect, it } from 'vitest'
++import { EMPTY_RANGE, dragEnd, formatRange, markIn, markOut, rangeEndEdge } from '@/lib/review-range'
++
++describe('review range', () => {
++  it('marks in, then out', () => {
++    expect(markOut(markIn(EMPTY_RANGE, 2), 5)).toEqual({ in: 2, out: 5 })
++  })
++  it('runs from 0 when only the end is marked, and swaps a reversed pair', () => {
++    expect(markOut(EMPTY_RANGE, 3)).toEqual({ in: 0, out: 3 })
++    expect(markOut({ in: 5, out: null }, 2)).toEqual({ in: 2, out: 5 })
++  })
++  it('drops an end that the new start has passed', () => {
++    expect(markIn({ in: 1, out: 3 }, 4)).toEqual({ in: 4, out: null })
++  })
++  it('never makes an empty interval', () => {
++    expect(markOut({ in: 2, out: null }, 2)).toEqual({ in: 2, out: null })
++    expect(dragEnd({ in: 1, out: 2 }, 'in', 9, 25, 10).in).toBeCloseTo(1.96)
++    expect(dragEnd({ in: 1, out: 2 }, 'out', 0, 25, 10).out).toBeCloseTo(1.04)
++    expect(dragEnd({ in: 1, out: 2 }, 'out', 99, 25, 10).out).toBe(10)
++  })
++  it('includes the out frame', () => {
++    expect(rangeEndEdge(1.0, 25)).toBeCloseTo(1.04)
++    expect(rangeEndEdge(1.02, 25)).toBeCloseTo(1.04)
++  })
++  it('formats tenths', () => {
++    expect(formatRange(4.67, 66.25)).toBe('0:04.6 – 1:06.2')
++  })
++})
+diff --git a/apps/web/lib/__tests__/stream-time.test.ts b/apps/web/lib/__tests__/stream-time.test.ts
+new file mode 100644
+index 0000000..6d8916e
+--- /dev/null
++++ b/apps/web/lib/__tests__/stream-time.test.ts
+@@ -0,0 +1,28 @@
++import { describe, expect, it } from 'vitest'
++import { forgetStreamDelay, measureStreamDelay, originalTime, seekOriginal } from '@/lib/stream-time'
++
++const fake = (start: number) =>
++  ({ currentTime: 0, buffered: { length: 1, start: () => start } }) as unknown as HTMLVideoElement
++
++describe('stream time', () => {
++  it('shifts both ways by the delay of the first picture', () => {
++    const v = fake(0.08)
++    measureStreamDelay(v)
++    seekOriginal(v, 1)
++    expect(v.currentTime).toBeCloseTo(1.08)
++    expect(originalTime(v)).toBeCloseTo(1)
++    v.currentTime = 0
++    expect(originalTime(v)).toBe(0)
++  })
++  it('ignores a buffer that starts in the middle, and forgets on a new source', () => {
++    const mid = fake(5)
++    measureStreamDelay(mid)
++    seekOriginal(mid, 1)
++    expect(mid.currentTime).toBe(1)
++    const v = fake(0.08)
++    measureStreamDelay(v)
++    forgetStreamDelay(v)
++    seekOriginal(v, 1)
++    expect(v.currentTime).toBe(1)
++  })
++})
+diff --git a/apps/web/lib/comment-pictures.ts b/apps/web/lib/comment-pictures.ts
+new file mode 100644
+index 0000000..8f7110e
+--- /dev/null
++++ b/apps/web/lib/comment-pictures.ts
+@@ -0,0 +1,34 @@
++import { api } from '@/lib/api'
++
++export const PICTURE_TYPES = ['image/png', 'image/jpeg', 'image/webp']
++export const MAX_PICTURE_BYTES = 20 * 1024 * 1024
++export const MAX_PICTURES = 6
++
++/** Why a file cannot go on a note, or null when it can. */
++export function pictureProblem(file: File): string | null {
++  if (!PICTURE_TYPES.includes(file.type)) return `${file.name}: only PNG, JPG or WebP pictures`
++  if (file.size > MAX_PICTURE_BYTES) return `${file.name}: larger than 20 MB`
++  return null
++}
++
++/** Put pictures on a note that exists already. Returns the names that failed. */
++export async function uploadCommentPictures(commentId: string, files: File[]): Promise<string[]> {
++  const failed: string[] = []
++  for (const file of files) {
++    let attachmentId: string | null = null
++    try {
++      const made = await api.post<{ upload_url: string; attachment_id: string }>(
++        `/comments/${commentId}/attachments`,
++        { file_name: file.name.slice(-255) || 'picture.png', file_size: file.size, content_type: file.type },
++      )
++      attachmentId = made.attachment_id
++      const res = await fetch(made.upload_url, { method: 'PUT', body: file, headers: { 'Content-Type': file.type } })
++      if (!res.ok) throw new Error(String(res.status))
++    } catch {
++      failed.push(file.name)
++      // The server lists an attachment before its file arrives: take it back.
++      if (attachmentId) await api.delete(`/comments/${commentId}/attachments/${attachmentId}`).catch(() => {})
++    }
++  }
++  return failed
++}
+diff --git a/apps/web/lib/review-range.ts b/apps/web/lib/review-range.ts
+new file mode 100644
+index 0000000..ce3131c
+--- /dev/null
++++ b/apps/web/lib/review-range.ts
+@@ -0,0 +1,48 @@
++import { formatTime } from '@/lib/utils'
++import { frameStep } from '@/lib/compare-time'
++
++/** An interval being marked for a note, in seconds. `out` is never set without `in`. */
++export interface MarkedRange {
++  in: number | null
++  out: number | null
++}
++
++export const EMPTY_RANGE: MarkedRange = { in: null, out: null }
++
++export function markIn(range: MarkedRange, t: number): MarkedRange {
++  return { in: t, out: range.out !== null && range.out > t ? range.out : null }
++}
++
++/** Without a start the interval runs from 0; an end before the start swaps the two. */
++export function markOut(range: MarkedRange, t: number): MarkedRange {
++  const start = range.in ?? 0
++  if (t === start) return { in: start, out: null }
++  return t > start ? { in: start, out: t } : { in: t, out: start }
++}
++
++/** Move one end to `t`, at least a frame away from the other and inside the video. */
++export function dragEnd(
++  range: MarkedRange, end: 'in' | 'out', t: number, fps: number | null | undefined, duration: number,
++): MarkedRange {
++  const f = frameStep(fps)
++  if (end === 'in') {
++    const max = range.out === null ? duration : range.out - f
++    return { ...range, in: Math.max(0, Math.min(t, max)) }
++  }
++  return { ...range, out: Math.min(duration, Math.max(t, (range.in ?? 0) + f)) }
++}
++
++/** When the frame that contains `end` is over: the marked last frame still plays. */
++export function rangeEndEdge(end: number, fps: number | null | undefined): number {
++  const f = frameStep(fps)
++  return (Math.floor(end / f + 1e-3) + 1) * f
++}
++
++/** "0:04.6 – 0:06.2": tenths, so a short interval does not read "0:04 – 0:04". */
++export function formatRange(start: number, end: number): string {
++  const one = (s: number) => {
++    const tenths = Math.floor(s * 10 + 1e-3)
++    return `${formatTime(Math.floor(tenths / 10))}.${tenths % 10}`
++  }
++  return `${one(start)} – ${one(end)}`
++}
+diff --git a/apps/web/lib/safe-zones.ts b/apps/web/lib/safe-zones.ts
+new file mode 100644
+index 0000000..8cdf032
+--- /dev/null
++++ b/apps/web/lib/safe-zones.ts
+@@ -0,0 +1,26 @@
++/**
++ * Areas the apps cover with their own buttons and text, as margins of a
++ * 1080x1920 picture. Approximate: the apps publish figures mainly for ads and
++ * move their buttons without notice.
++ */
++export interface SafeZone { id: string; label: string; top: number; right: number; bottom: number; left: number }
++
++const px = (id: string, label: string, top: number, right: number, bottom: number, left: number): SafeZone => ({
++  id, label, top: top / 19.2, right: right / 10.8, bottom: bottom / 19.2, left: left / 10.8,
++})
++
++const VERTICAL = [
++  px('reels', 'Reels', 269, 65, 672, 65),
++  px('tiktok', 'TikTok', 108, 120, 320, 60),
++  px('shorts', 'Shorts', 288, 192, 672, 48),
++  px('all', 'All three', 288, 192, 672, 65),
++]
++const OTHER: SafeZone[] = [
++  { id: 'title', label: 'Title safe', top: 10, right: 10, bottom: 10, left: 10 },
++  { id: 'action', label: 'Action safe', top: 5, right: 5, bottom: 5, left: 5 },
++]
++
++/** The guides that make sense for a picture of this width/height ratio, in percent. */
++export function safeZonesFor(aspect: number): SafeZone[] {
++  return Math.abs(aspect - 9 / 16) < 0.03 ? VERTICAL : OTHER
++}
+diff --git a/apps/web/lib/save-still.ts b/apps/web/lib/save-still.ts
+new file mode 100644
+index 0000000..fa5187a
+--- /dev/null
++++ b/apps/web/lib/save-still.ts
+@@ -0,0 +1,67 @@
++import { originalTime, toOriginal } from '@/lib/stream-time'
++import { frameMidTime, frameStep } from '@/lib/compare-time'
++
++/** "Clip name_0-04_f13.png": the time, then the frame within that second. */
++export function stillName(name: string, time: number, fps?: number | null): string {
++  const base = name.replace(/\.[a-z0-9]{2,4}$/i, '').replace(/[\\/:*?"<>|]+/g, '_')
++  const whole = Math.floor(time + 1e-3)
++  const frame = Math.floor((time - whole) / frameStep(fps) + 1e-3)
++  const clock = `${Math.floor(whole / 60)}-${String(whole % 60).padStart(2, '0')}`
++  return `${base}_${clock}_f${String(Math.max(0, frame)).padStart(2, '0')}.png`
++}
++
++/**
++ * The same moment of the original file, which the stream on screen is only a
++ * smaller copy of. Null when the browser cannot play the original (ProRes,
++ * some HEVC) or it takes too long.
++ */
++async function originalFrame(url: string, time: number): Promise<HTMLVideoElement | null> {
++  const video = document.createElement('video')
++  video.crossOrigin = 'anonymous'
++  video.muted = true
++  video.preload = 'auto'
++  const ok = await new Promise<boolean>((done) => {
++    const timer = setTimeout(() => done(false), 15000)
++    const end = (result: boolean) => { clearTimeout(timer); done(result) }
++    video.onerror = () => end(false)
++    video.onloadedmetadata = () => { video.currentTime = time }
++    video.onseeked = () => end(video.videoWidth > 0)
++    video.src = url
++  })
++  if (ok) return video
++  video.removeAttribute('src')
++  video.load()
++  return null
++}
++
++/** Download the frame on screen, from the original at `originalUrl` where that can be played. */
++export async function saveStill(
++  shown: HTMLVideoElement, name: string, fps?: number | null, originalUrl?: () => Promise<string | null>,
++): Promise<void> {
++  if (!shown.videoWidth) throw new Error('No picture yet')
++  const time = originalTime(shown)
++  // Drawn first: the player may have moved on by the time the original answers.
++  let canvas = draw(shown)
++  const url = await originalUrl?.().catch(() => null)
++  const original = url ? await originalFrame(url, frameMidTime(time, fps, toOriginal(shown, shown.duration))) : null
++  if (original) {
++    canvas = draw(original)
++    original.removeAttribute('src')
++    original.load()
++  }
++  const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/png'))
++  if (!blob) throw new Error('No picture')
++  const a = document.createElement('a')
++  a.href = URL.createObjectURL(blob)
++  a.download = stillName(name, time, fps)
++  a.click()
++  setTimeout(() => URL.revokeObjectURL(a.href), 10000)
++}
++
++function draw(video: HTMLVideoElement): HTMLCanvasElement {
++  const canvas = document.createElement('canvas')
++  canvas.width = video.videoWidth
++  canvas.height = video.videoHeight
++  canvas.getContext('2d')!.drawImage(video, 0, 0)
++  return canvas
++}
+diff --git a/apps/web/lib/stream-time.ts b/apps/web/lib/stream-time.ts
+new file mode 100644
+index 0000000..d42cd28
+--- /dev/null
++++ b/apps/web/lib/stream-time.ts
+@@ -0,0 +1,42 @@
++/**
++ * Times of the original file, for an element that plays its HLS copy.
++ *
++ * The copy starts late: its MPEG-TS segments delay the picture by the
++ * encoder's B-frame reordering (2 frames, 0.08 s at 25 fps), while comments,
++ * thumbnails and exports are all on the original's clock. The delay is where
++ * the first buffered picture starts.
++ */
++const offsets = new WeakMap<object, number>()
++
++type Clock = { currentTime: number }
++
++/** A longer gap is not the encoder's delay. */
++const MAX_DELAY = 0.3
++
++/** Call once the start of a source is buffered. Keeps the first answer. */
++export function measureStreamDelay(video: HTMLVideoElement): void {
++  if (offsets.has(video) || !video.buffered?.length) return
++  const start = video.buffered.start(0)
++  if (start <= MAX_DELAY) offsets.set(video, start)
++}
++
++/** Call when the element gets another source. */
++export function forgetStreamDelay(video: HTMLVideoElement): void {
++  offsets.delete(video)
++}
++
++const delay = (video: Clock) => offsets.get(video) ?? 0
++
++/** An element time (`currentTime`, a frame's `mediaTime`, `duration`) on the original's clock. */
++export function toOriginal(video: Clock, elementTime: number): number {
++  const d = delay(video)
++  return d ? Math.max(0, elementTime - d) : elementTime
++}
++
++export function originalTime(video: Clock): number {
++  return toOriginal(video, video.currentTime)
++}
++
++export function seekOriginal(video: Clock, time: number): void {
++  video.currentTime = time + delay(video)
++}
+diff --git a/apps/web/stores/review-store.ts b/apps/web/stores/review-store.ts
+index bd7fbad..1938a5a 100644
+--- a/apps/web/stores/review-store.ts
++++ b/apps/web/stores/review-store.ts
+@@ -1,5 +1,6 @@
+ import { create } from 'zustand'
+ import type { Asset, AssetVersion } from '@/types'
++import { EMPTY_RANGE, type MarkedRange } from '@/lib/review-range'
+ 
+ type DrawingTool = 'pen' | 'rectangle' | 'arrow' | 'line'
+ export type TimeFormat = 'standard' | 'timecode' | 'frames'
+@@ -9,6 +10,12 @@ interface ReviewState {
+   currentVersion: AssetVersion | null
+   playheadTime: number
+   seekTarget: { time: number; id: number; pause?: boolean } | null
++  /** The interval being marked for the next note. */
++  range: MarkedRange
++  /** The interval of the note that was clicked; the player repeats it. */
++  loopRange: { start: number; end: number } | null
++  /** Counts up to put the cursor in the note box. */
++  composeRequest: number
+   focusedCommentId: string | null
+   pendingAnnotation: Record<string, unknown> | null
+   activeAnnotation: Record<string, unknown> | null
+@@ -21,6 +28,11 @@ interface ReviewState {
+   setCurrentVersion: (version: AssetVersion) => void
+   setPlayheadTime: (time: number) => void
+   seekTo: (time: number, pause?: boolean) => void
++  setRange: (range: MarkedRange) => void
++  /** Repeat an interval from its start; `hold` waits there, paused, for play. */
++  playRange: (start: number, end: number, hold: boolean) => void
++  clearLoopRange: () => void
++  requestCompose: () => void
+   setFocusedCommentId: (id: string | null) => void
+   setPendingAnnotation: (data: Record<string, unknown> | null) => void
+   setActiveAnnotation: (data: Record<string, unknown> | null) => void
+@@ -38,6 +50,9 @@ const initialState = {
+   currentVersion: null,
+   playheadTime: 0,
+   seekTarget: null,
++  range: EMPTY_RANGE,
++  loopRange: null,
++  composeRequest: 0,
+   focusedCommentId: null,
+   pendingAnnotation: null,
+   activeAnnotation: null,
+@@ -58,7 +73,7 @@ export const useReviewStore = create<ReviewState>()((set) => ({
+   setCurrentVersion: (version: AssetVersion) => {
+     set((state) =>
+       state.currentVersion != null && state.currentVersion.id !== version.id
+-        ? { currentVersion: version, activeAnnotation: null, focusedCommentId: null }
++        ? { currentVersion: version, activeAnnotation: null, focusedCommentId: null, range: EMPTY_RANGE, loopRange: null }
+         : { currentVersion: version },
+     )
+   },
+@@ -68,7 +83,27 @@ export const useReviewStore = create<ReviewState>()((set) => ({
+   },
+ 
+   seekTo: (time: number, pause?: boolean) => {
+-    set({ seekTarget: { time, id: Date.now(), pause }, playheadTime: time })
++    set({ seekTarget: { time, id: Date.now(), pause }, playheadTime: time, loopRange: null })
++  },
++
++  setRange: (range: MarkedRange) => {
++    set({ range })
++  },
++
++  playRange: (start: number, end: number, hold: boolean) => {
++    set({
++      seekTarget: { time: start, id: Date.now(), pause: hold },
++      playheadTime: start,
++      loopRange: { start, end },
++    })
++  },
++
++  clearLoopRange: () => {
++    set({ loopRange: null })
++  },
++
++  requestCompose: () => {
++    set((state) => ({ composeRequest: state.composeRequest + 1 }))
+   },
+ 
+   setFocusedCommentId: (id: string | null) => {

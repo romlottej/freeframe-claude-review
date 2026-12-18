@@ -1,0 +1,9 @@
+[Unit]
+Description=FreeFrame auto-import of new videos in Video/Export
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/freeframe/ffsync.env
+ExecStart=/opt/freeframe-claude-review/.venv/bin/python /opt/freeframe-claude-review/cli/ffsync.py
+MemoryMax=300M
+Nice=10

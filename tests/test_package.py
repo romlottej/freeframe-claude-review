@@ -1,0 +1,104 @@
+import io
+import json
+import subprocess
+from pathlib import Path
+
+from PIL import Image
+
+from draw import draw_shapes, shape_summary
+from package import select_notes, build_package, timecode
+
+FIX = Path(__file__).parent / "fixtures"
+DRAW = json.loads((FIX / "drawing_fabric74.json").read_text())
+OWNER, CLAUDE, V = "owner", "claude", "ver1"
+
+
+def c(id, author=OWNER, guest=None, resolved=False, version=V, tc=3.4, body="fix", parent=None, ann=None, replies=()):
+    return {"id": id, "author_id": author, "guest_author_id": guest, "resolved": resolved, "version_id": version,
+            "timecode_start": tc, "body": body, "parent_id": parent, "replies": list(replies),
+            "annotation": {"drawing_data": ann} if ann else None, "created_at": f"2026-12-17T10:00:0{len(id) % 10}Z"}
+
+
+def test_only_owner_notes():
+    cs = [c("own", ann=DRAW), c("guest", author=None, guest="g1"), c("cl", author=CLAUDE),
+          c("res", resolved=True), c("oldver", version="ver0")]
+    assert [n["id"] for n in select_notes(cs, OWNER, V, seen=set())] == ["own"]
+
+
+def test_owner_reply_kept_under_parent_guest_reply_dropped():
+    cs = [c("own", replies=[c("r1", parent="own", body="also this"), c("r2", author=None, guest="g", parent="own")])]
+    n = select_notes(cs, OWNER, V, seen=set())
+    assert [r["id"] for r in n[0]["replies"]] == ["r1"]
+
+
+def test_seen_ids_skipped():
+    assert select_notes([c("a"), c("b")], OWNER, V, seen={"a"})[0]["id"] == "b"
+
+
+def test_scale_portrait_letterbox():
+    img = draw_shapes(Image.new("RGB", (1080, 1920), "white"), DRAW)
+    # arrow tip drawn at (180,320) on a 360x640 picture box -> (540,960) on the real frame
+    r, g, b = img.getpixel((540, 958))
+    assert r > 200 and g > 180 and b < 80, (r, g, b)
+    # rectangle top-left corner (40,50) -> (120,150)
+    assert img.getpixel((121, 151))[2] < 80
+    # untouched area stays white
+    assert img.getpixel((800, 1700)) == (255, 255, 255)
+
+
+def test_shape_summary_in_video_pixels():
+    s = shape_summary(DRAW, 1080, 1920)
+    assert "box (120,150)-(420,390)" in s
+    assert "arrow (900,300)→(540,960)" in s
+    assert "pen stroke" in s
+
+
+def test_timecode_format():
+    assert timecode(3.4) == "00:00:03.40"
+    assert timecode(3725.125) == "01:02:05.13"
+
+
+def test_package_layout(tmp_path):
+    video = FIX / "clip2s.mp4"
+    notes = select_notes([c("n1", tc=1.5, body="Make the title bigger", ann=DRAW)], OWNER, V, set())
+    out = build_package({"id": "a1", "name": "Promo Reel"}, {"id": V, "version_number": 2}, notes, video, tmp_path, None)
+    assert out.name.endswith("_promo-reel_v2")
+    md = (out / "notes.md").read_text()
+    assert "00:00:01.50" in md and "Make the title bigger" in md and "arrow" in md
+    frames = list((out / "frames").glob("*.png"))
+    assert len(frames) == 1 and frames[0].name.startswith("01_00-00-01.50")
+    assert Image.open(frames[0]).size == (1080, 1920)
+    assert json.loads((out / "package.json").read_text())["notes"][0]["id"] == "n1"
+
+
+def test_note_on_the_very_last_moment_gets_the_last_frame(tmp_path):
+    from package import _frame
+    img = _frame(FIX / "clip2s.mp4", 2.5, tmp_path / "f.png")  # past the end of a 2 s clip
+    assert img.size[0] > 0
+
+
+def _png() -> bytes:
+    b = io.BytesIO()
+    Image.new("RGB", (4000, 100), "red").save(b, "PNG")
+    return b.getvalue()
+
+
+def test_interval_gets_three_frames_and_both_times(tmp_path):
+    note = {**c("n1", tc=0.5, body="too fast", ann=DRAW), "timecode_end": 1.5}
+    out = build_package({"id": "a", "name": "X"}, {"id": V, "version_number": 1},
+                        select_notes([note], OWNER, V, set()), FIX / "clip2s.mp4", tmp_path, None)
+    assert "## 1. 00:00:00.50 to 00:00:01.50 (the whole interval)" in (out / "notes.md").read_text()
+    assert sorted(p.name.split("_", 1)[1] for p in (out / "frames").iterdir()) == [
+        "00-00-00.50_start.png", "00-00-01.00_middle.png", "00-00-01.50_end.png"]
+
+
+def test_pictures_go_along_and_a_bad_one_does_not_stop_the_package(tmp_path):
+    files = [{"file_name": "../my colours.webp", "url": "ok"}, {"file_name": "broken.png", "url": "bad"}]
+    note = {**c("n1", tc=0.5), "attachments": files}
+    out = build_package({"id": "a", "name": "X"}, {"id": V, "version_number": 1},
+                        select_notes([note], OWNER, V, set()), FIX / "clip2s.mp4", tmp_path,
+                        lambda url: _png() if url == "ok" else b"not a picture")
+    md = (out / "notes.md").read_text()
+    assert "Reference picture: refs/01_1_my-colours.png" in md
+    assert "'broken.png' could not be read" in md
+    assert Image.open(out / "refs" / "01_1_my-colours.png").size[0] == 2560

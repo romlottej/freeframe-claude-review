@@ -1,0 +1,3 @@
+#!/bin/sh
+# Upload my render(s) to FreeFrame. See cli/ffpush.py --help.
+exec /opt/freeframe-claude-review/.venv/bin/python /opt/freeframe-claude-review/cli/ffpush.py "$@"

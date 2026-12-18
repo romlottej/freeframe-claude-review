@@ -1,0 +1,99 @@
+"""Draw FreeFrame's fabric.js (v7) annotation JSON onto a video frame, and describe it in words.
+
+Coordinates are in the picture box (_frameSpace "media") of size _canvasWidth x _canvasHeight,
+so they scale straight to video pixels. Shapes made in drawing mode are never moved, so
+Polygon points and Path commands are already absolute; Line points are relative to its centre.
+"""
+from __future__ import annotations
+
+import math
+
+from PIL import Image, ImageDraw
+
+YELLOW, BLACK = (255, 212, 0), (0, 0, 0)
+WIDTH = 6
+
+
+def _origin_center(o: dict) -> tuple[float, float]:
+    left, top = o.get("left", 0), o.get("top", 0)
+    w = o.get("width", 0) * o.get("scaleX", 1)
+    h = o.get("height", 0) * o.get("scaleY", 1)
+    cx = left if o.get("originX", "center") == "center" else left + w / 2 if o.get("originX") == "left" else left - w / 2
+    cy = top if o.get("originY", "center") == "center" else top + h / 2 if o.get("originY") == "top" else top - h / 2
+    return cx, cy
+
+
+def _path_points(path: list) -> list[tuple[float, float]]:
+    pts, cur = [], (0.0, 0.0)
+    for cmd in path:
+        op, a = cmd[0].upper(), cmd[1:]
+        if op in ("M", "L"):
+            cur = (a[0], a[1]); pts.append(cur)
+        elif op == "Q":
+            for t in (0.25, 0.5, 0.75, 1.0):
+                x = (1 - t) ** 2 * cur[0] + 2 * (1 - t) * t * a[0] + t * t * a[2]
+                y = (1 - t) ** 2 * cur[1] + 2 * (1 - t) * t * a[1] + t * t * a[3]
+                pts.append((x, y))
+            cur = (a[2], a[3])
+        elif op == "C":
+            for t in (0.25, 0.5, 0.75, 1.0):
+                x = (1-t)**3*cur[0] + 3*(1-t)**2*t*a[0] + 3*(1-t)*t*t*a[2] + t**3*a[4]
+                y = (1-t)**3*cur[1] + 3*(1-t)**2*t*a[1] + 3*(1-t)*t*t*a[3] + t**3*a[5]
+                pts.append((x, y))
+            cur = (a[4], a[5])
+    return pts
+
+
+def shapes(data: dict, w: int, h: int) -> list[dict]:
+    """Normalised shapes in video pixels: {"kind": box|line|arrow|pen, "pts": [(x,y),...]}."""
+    sx = w / (data.get("_canvasWidth") or w)
+    sy = h / (data.get("_canvasHeight") or h)
+    S = lambda p: (p[0] * sx, p[1] * sy)  # noqa: E731
+    out, objs = [], data.get("objects", [])
+    for i, o in enumerate(objs):
+        t = o.get("type", "").lower()
+        if t == "rect":
+            cx, cy = _origin_center(o)
+            hw, hh = o["width"] * o.get("scaleX", 1) / 2, o["height"] * o.get("scaleY", 1) / 2
+            out.append({"kind": "box", "pts": [S((cx - hw, cy - hh)), S((cx + hw, cy + hh))]})
+        elif t == "line":
+            cx, cy = _origin_center(o)
+            a, b = S((cx + o["x1"], cy + o["y1"])), S((cx + o["x2"], cy + o["y2"]))
+            nxt = objs[i + 1].get("type", "").lower() if i + 1 < len(objs) else ""
+            out.append({"kind": "arrow" if nxt == "polygon" else "line", "pts": [a, b]})
+        elif t == "path":
+            out.append({"kind": "pen", "pts": [S(p) for p in _path_points(o.get("path", []))]})
+        # polygons are arrow heads: drawn by the arrow itself
+    return out
+
+
+def draw_shapes(img: Image.Image, data: dict) -> Image.Image:
+    img = img.convert("RGB")
+    d = ImageDraw.Draw(img)
+    for s in shapes(data, *img.size):
+        p = [tuple(map(round, q)) for q in s["pts"]]
+        for colour, width in ((BLACK, WIDTH + 4), (YELLOW, WIDTH)):
+            if s["kind"] == "box":
+                d.rectangle([p[0], p[1]], outline=colour, width=width)
+            elif len(p) > 1:
+                d.line(p, fill=colour, width=width, joint="curve")
+            if s["kind"] == "arrow":
+                (x1, y1), (x2, y2) = p
+                ang, L = math.atan2(y2 - y1, x2 - x1), 36
+                head = [(x2, y2)] + [(x2 - L * math.cos(ang + k), y2 - L * math.sin(ang + k)) for k in (-math.pi / 6, math.pi / 6)]
+                d.polygon(head, fill=colour)
+    return img
+
+
+def shape_summary(data: dict, w: int, h: int) -> str:
+    parts = []
+    for s in shapes(data, w, h):
+        p = [tuple(map(round, q)) for q in s["pts"]]
+        if s["kind"] == "box":
+            parts.append(f"box ({p[0][0]},{p[0][1]})-({p[1][0]},{p[1][1]})")
+        elif s["kind"] in ("arrow", "line"):
+            parts.append(f"{s['kind']} ({p[0][0]},{p[0][1]})→({p[1][0]},{p[1][1]})")
+        elif p:
+            xs, ys = [q[0] for q in p], [q[1] for q in p]
+            parts.append(f"pen stroke around ({min(xs)},{min(ys)})-({max(xs)},{max(ys)})")
+    return "; ".join(parts)

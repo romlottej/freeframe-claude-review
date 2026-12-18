@@ -1,0 +1,9 @@
+[Unit]
+Description=FreeFrame nightly database dump
+
+[Timer]
+OnCalendar=*-*-* 02:10:00 Etc/UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

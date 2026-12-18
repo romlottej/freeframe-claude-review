@@ -1,0 +1,5 @@
+stack/.env.prod
+*.json.secret
+__pycache__/
+.superpowers/
+.venv/

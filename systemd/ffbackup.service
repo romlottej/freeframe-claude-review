@@ -1,0 +1,7 @@
+[Unit]
+Description=FreeFrame nightly database dump (keeps 7 good ones)
+
+[Service]
+Type=oneshot
+# pipefail + size check: a failed pg_dump must not become a "good" empty dump that rotates real ones out
+ExecStart=/bin/bash -o pipefail -c 'd=/srv/freeframe/backups; f=$d/freeframe-$(date +%%F).sql.gz; docker exec freeframe-postgres-1 pg_dump -U freeframe freeframe | gzip > "$f.tmp" && [ $(stat -c%%s "$f.tmp") -gt 4096 ] && mv "$f.tmp" "$f" || { rm -f "$f.tmp"; echo "dump FAILED" >&2; exit 1; }; ls -1t $d/*.sql.gz | tail -n +8 | xargs -r rm --'
