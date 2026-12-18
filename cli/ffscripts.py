@@ -4,12 +4,14 @@
 ffscripts.py PACKAGE -> one absolute path per line. The project is the `cd DIR` of the recipe in links.json.
 """
 import json
+import os
 import re
 import sys
 from pathlib import Path
 
-ROOT = Path("/srv/review/packages")
-WORK = Path("/srv/review/projects")
+BASE = Path(os.environ.get("REVIEW_ROOT", "/srv/review"))
+ROOT = BASE / "packages"
+WORK = BASE / "projects"
 NAMES = re.compile(r"(render|comp|still|make|build)[A-Za-z0-9_.-]*\.sh")
 
 

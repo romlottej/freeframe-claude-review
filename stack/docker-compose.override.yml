@@ -95,6 +95,7 @@ services:
       FF_OWNER_ID: ${FF_OWNER_ID}
       API_INTERNAL_URL: http://api:8000
       REVIEWS_DIR: /reviews
+      REVIEW_AGENT_NAME: ${REVIEW_AGENT_NAME:-Claude}   # the name shown on the button
       FF_CLAUDE_CONFIG: /config/claude.json
     volumes:
       - /srv/review/packages:/reviews

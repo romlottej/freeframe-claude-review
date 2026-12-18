@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Codex CLI: no list of allowed commands here. Its sandbox limits where it can write instead.
+# Network access is on because ffpush has to reach FreeFrame.
+exec codex exec --json --ephemeral --skip-git-repo-check -C "$REVIEW_ROOT" --sandbox workspace-write \
+  -c sandbox_workspace_write.network_access=true --add-dir "$HOME/.cache/freeframe" "$REVIEW_PROMPT" </dev/null

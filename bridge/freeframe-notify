@@ -7,7 +7,7 @@ d=/srv/review/packages/$pkg
 [[ -f $d/notes.md ]] || { echo "no such package" >&2; exit 66; }
 n=$(grep -c '^## ' "$d/notes.md" || true)
 title=$(head -1 "$d/notes.md" | sed 's/^# Review notes: //')
-html="<p><b>$n note(s) saved for Claude</b> on <b>$(printf '%s' "$title" | sed 's/&/\&amp;/g;s/</\&lt;/g')</b>. I start with them in our next session.</p><pre style=\"white-space:pre-wrap;font-family:sans-serif\">$(sed 's/&/\&amp;/g;s/</\&lt;/g' "$d/notes.md")</pre><p>Package: $d</p>"
+html="<p><b>$n note(s) saved</b> on <b>$(printf '%s' "$title" | sed 's/&/\&amp;/g;s/</\&lt;/g')</b>.</p><pre style=\"white-space:pre-wrap;font-family:sans-serif\">$(sed 's/&/\&amp;/g;s/</\&lt;/g' "$d/notes.md")</pre><p>Package: $d</p>"
 first=$(ls "$d"/frames/*.png 2>/dev/null | head -1 || true)
-/home/me/bridge/notify-mail "FreeFrame: $n note(s) saved for Claude — $title" "$html" ${first:+"$first"} >/dev/null
+/home/me/bridge/notify-mail "FreeFrame: $n note(s) saved — $title" "$html" ${first:+"$first"} >/dev/null
 echo "mailed"

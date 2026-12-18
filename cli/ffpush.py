@@ -1,12 +1,13 @@
-"""Upload one of my renders to FreeFrame ("Made by Claude"), as a new version when the name exists."""
+"""Upload one of my renders to FreeFrame (project "Made by <AI>"), as a new version when the name exists."""
 import argparse
 import json
+import os
 import re
 from pathlib import Path
 
 import links
 
-PROJECT = "Made by Claude"  # section B; section A = FreeFrame's "All videos" list (every project)
+PROJECT = f"Made by {os.environ.get('REVIEW_AGENT_NAME', 'Claude')}"  # section B; section A = FreeFrame's "All videos" list (every project)
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
 
 

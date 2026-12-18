@@ -70,4 +70,5 @@ class Deps:
                         "me@172.17.0.1", "job", job, pkg], check=True, capture_output=True, timeout=60)
 
 
-app = create_app(owner_id=os.environ["FF_OWNER_ID"], root=ROOT, deps=Deps())
+app = create_app(owner_id=os.environ["FF_OWNER_ID"], root=ROOT, deps=Deps(),
+                 agent=os.environ.get("REVIEW_AGENT_NAME", "Claude"))

@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Gemini CLI: file edits, plus only the commands listed here. In headless mode anything else is refused.
+policy=$(mktemp --suffix=.toml); trap 'rm -f "$policy"' EXIT
+cmds='"ffmpeg ", "ffprobe ", "ls ", "mkdir ", "ffpush "'
+while IFS= read -r f; do [[ -n $f ]] && cmds+=", \"$f\""; done <<<"$REVIEW_SCRIPTS"
+cat >"$policy" <<EOF
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = [$cmds]
+decision = "allow"
+priority = 200
+
+[[rule]]
+toolName = "run_shell_command"
+decision = "deny"
+priority = 100
+EOF
+gemini -p "$REVIEW_PROMPT" --output-format json --approval-mode auto_edit --skip-trust --policy "$policy" </dev/null

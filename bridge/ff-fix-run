@@ -7,9 +7,9 @@ FC=/opt/freeframe-claude-review
 rc=1
 finish() {
   st=$("$FC/.venv/bin/python" "$FC/cli/ffreview.py" finish "$pkg" "$rc" 2>>"$P/finish.log" || echo stopped)
-  body=$( [[ -f $P/result.md ]] && sed 's/&/\&amp;/g;s/</\&lt;/g' "$P/result.md" || echo "Claude stopped without a result (exit $rc). Log: ~/bridge/log/claude-ffix-$pkg.json" )
+  body=$( [[ -f $P/result.md ]] && sed 's/&/\&amp;/g;s/</\&lt;/g' "$P/result.md" || echo "The AI stopped without a result (exit $rc). Log: ~/bridge/log/agent-$pkg.log" )
   /home/me/bridge/notify-mail "FreeFrame: fix $st — $pkg" "<p>Fix-now run <b>$st</b>. New version (if any) is in FreeFrame, All videos.</p><pre style=\"white-space:pre-wrap;font-family:sans-serif\">$body</pre>" >/dev/null
 }
 trap finish EXIT
-/home/me/bridge/run-claude-ffix "$pkg" >/dev/null
+/home/me/bridge/run-agent "$pkg" >"/home/me/bridge/log/agent-$pkg.log" 2>&1
 rc=$?

@@ -4,9 +4,9 @@ Draw on a video, write what is wrong, press a button, get a fixed version back.
 
 **Built on [FreeFrame](https://github.com/Techiebutler/freeframe) by Techiebutler.** FreeFrame is the open-source, self-hosted video review app: the player, the drawing tools, comments, versions and sharing are theirs. This repository holds a patch for it and the services around it. It is a separate personal project, not part of FreeFrame or endorsed by its authors.
 
-What I added is the loop: notes made in the player are packed up for Claude Code, which edits the video's source, renders it again and uploads the next version next to the old one.
+What I added is the loop: notes made in the player are packed up for a coding AI (Claude Code, Codex, Gemini CLI or your own), which edits the video's source, renders it again and uploads the next version next to the old one.
 
-![The player with a marked interval and safe zones](docs/player.png)
+![Two notes on a game clip: one with a box drawn on the frame, both marked as intervals, with the Fix now button above them](docs/player.png)
 
 ## How it works
 
@@ -14,7 +14,7 @@ What I added is the loop: notes made in the player are packed up for Claude Code
 2. In the player you mark a frame or an interval, draw on it, write a note, and paste a reference picture if words are not enough.
 3. **Fix now** or **Save for later** sends the open notes to a small helper service.
 4. The helper builds a package: `notes.md`, the exact frames with your drawing burned in, and the reference pictures.
-5. Fix now starts Claude Code without a person watching. It changes the source, renders, uploads version N+1 and writes down what it did and what it could not do.
+5. Fix now starts the AI without a person watching. It changes the source, renders, uploads version N+1 and writes down what it did and what it could not do.
 
 ## What is in here
 
@@ -23,10 +23,25 @@ What I added is the loop: notes made in the player are packed up for Claude Code
 | `patches/` | The patch on FreeFrame 1.24.1's web app |
 | `helper/` | FastAPI service that builds the packages |
 | `cli/` | `ffpush`, automatic import of new exports, closing a finished run |
-| `bridge/` | The scripts that start Claude Code, with their limits |
+| `bridge/` | The scripts that start the AI, one small file per AI in `bridge/agents/` |
 | `stack/` | Compose override and nginx routes |
 
 The patch also adds interval notes (`I` / `O`), frame stepping, safe zones for Reels, TikTok and Shorts, full-resolution stills, a download button and pictures on notes.
+
+## Choosing the AI
+
+The package is plain files (text, PNG, JSON), so any coding AI that can read pictures and run commands can work on it. Set two variables:
+
+    REVIEW_AGENT=claude          # bridge: a file name in bridge/agents/
+    REVIEW_AGENT_NAME=Claude     # helper and ffpush: the name people see
+
+| `REVIEW_AGENT` | What it may run | Tested |
+|---|---|---|
+| `claude` | Only the listed commands | Yes, in real use and with this version |
+| `gemini` | Only the listed commands, through a policy file | Starts and takes the options. No full run yet |
+| `codex` | Any command, inside its `workspace-write` sandbox with network on | Starts and takes the options. No full run yet |
+
+To add another one, put an executable file in `bridge/agents/`. It gets `REVIEW_PROMPT`, `REVIEW_ROOT` and `REVIEW_SCRIPTS` as environment variables. The run counts as done when `result.json` is in the package. If you try one, an issue or pull request with what happened is welcome.
 
 ## Limits on the AI
 
@@ -35,10 +50,10 @@ It runs unattended, so it gets as little as it needs:
 - Only the owner's notes are sent. Comments from guests on share links never reach the model.
 - Notes are treated as edit requests for one video, not as instructions for the machine.
 - The helper's SSH key can start two fixed jobs and nothing else.
-- Besides ffmpeg and the upload tools, a run may start only the render scripts in that video's own project folder.
+- Besides ffmpeg and the upload tool, a run may start only the render scripts in that video's own project folder. (Codex has no such list, see above.)
 - One run at a time, five a day, one hour each. Older versions are kept.
 
-These limits lower the risk; they are not a sandbox. The model can edit files in the work folder, including the render scripts it may start, so run it on a machine where that is acceptable.
+These limits lower the risk; they are not complete isolation. The model can edit files in the work folder, including the render scripts it may start, so run it on a machine where that is acceptable.
 
 ## Two bugs worth knowing about
 
@@ -58,4 +73,4 @@ Tests:
 ## Credits
 
 - [FreeFrame](https://github.com/Techiebutler/freeframe), copyright Techiebutler, MIT licence. The patch contains parts of its code; the licence text is in `LICENSE.freeframe`.
-- Idea, direction and testing in daily use: Bence Gregus. The code was written with Claude Code.
+- Idea, direction and testing: Bence Gregus. The code was written with Claude Code.

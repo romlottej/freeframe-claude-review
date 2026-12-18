@@ -75,7 +75,7 @@ def test_not_owner_403(env):
 def test_status_counts_owner_open_notes(env):
     cl, f, _ = env
     s = cl.get("/claude/status?asset_id=a1&version_id=v1", headers=H).json()
-    assert s == {"allowed": True, "open_notes": 2, "fix_now": True, "running": False, "runs_today": 0}
+    assert s == {"allowed": True, "agent": "Claude", "open_notes": 2, "fix_now": True, "running": False, "runs_today": 0}
 
 
 def test_later_queues_and_notifies(env):
@@ -162,3 +162,11 @@ def test_not_owner_has_its_own_code(env):
     cl, f, _ = env
     r = submit(cl, "later", {**H, "Authorization": "Bearer other"})
     assert r.json()["detail"] == "not_owner"
+
+
+def test_the_button_text_names_the_configured_ai(env):
+    _, f, tmp_path = env
+    cl = TestClient(create_app(owner_id=OWNER, root=tmp_path, deps=f, agent="Codex", today=lambda: "2026-12-17"))
+    assert cl.get("/claude/status?asset_id=a1&version_id=v1", headers=H).json()["agent"] == "Codex"
+    note = submit(cl, "later").json()["note"]
+    assert "Codex" in note and "Claude" not in note

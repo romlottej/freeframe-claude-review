@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Claude Code: file edits, plus only the commands listed here.
+tools=(Read Write Edit Glob Grep "Bash(ffmpeg:*)" "Bash(ffprobe:*)" "Bash(ls:*)" "Bash(mkdir:*)" "Bash(ffpush:*)")
+while IFS= read -r f; do [[ -n $f ]] && tools+=("Bash($f:*)"); done <<<"$REVIEW_SCRIPTS"
+exec claude -p "$REVIEW_PROMPT" --output-format json --permission-mode acceptEdits \
+  --no-session-persistence --allowedTools "${tools[@]}" </dev/null

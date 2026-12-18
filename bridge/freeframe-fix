@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# FreeFrame "Fix now": start a headless Claude on a review package (detached; returns at once). Arg: package folder name
+# FreeFrame "Fix now": start the coding AI on a review package (detached; returns at once). Arg: package folder name
 set -eu
 pkg=${1:?package}
 [[ $pkg =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}_[a-z0-9-]+_v[0-9]+$ ]] || { echo "bad package" >&2; exit 64; }

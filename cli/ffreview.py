@@ -1,4 +1,4 @@
-"""Close a Fix-now run: resolve the notes Claude handled, mark the queue line, unlock the next run.
+"""Close a Fix-now run: resolve the notes the AI handled, mark the queue line, unlock the next run.
 
     ffreview.py finish <package> <exit-code>     (called by ~/bridge/ff-fix-run, also on failure)
 

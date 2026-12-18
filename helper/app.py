@@ -29,7 +29,7 @@ class Submit(BaseModel):
     mode: Literal["now", "later"]
 
 
-def create_app(owner_id: str, root: Path, deps, today: Callable[[], str] = lambda: date.today().isoformat(),
+def create_app(owner_id: str, root: Path, deps, agent: str = "Claude", today: Callable[[], str] = lambda: date.today().isoformat(),
                clock: Callable[[], float] = time.time) -> FastAPI:
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
@@ -83,7 +83,7 @@ def create_app(owner_id: str, root: Path, deps, today: Callable[[], str] = lambd
         auth = request.headers.get("authorization", "")
         with state() as s:
             notes = select_notes(deps.get_comments(asset_id, auth), owner_id, version_id, set(s["seen"]))
-            return {"allowed": True, "open_notes": len(notes), "fix_now": deps.link_for(asset_id) is not None,
+            return {"allowed": True, "agent": agent, "open_notes": len(notes), "fix_now": deps.link_for(asset_id) is not None,
                     "running": running(s), "runs_today": s["runs"].get(today(), 0)}
 
     @app.post("/claude/submit")
@@ -92,7 +92,7 @@ def create_app(owner_id: str, root: Path, deps, today: Callable[[], str] = lambd
         auth = request.headers.get("authorization", "")
         with state() as s:
             if body.mode == "now" and running(s):
-                raise HTTPException(409, "Claude is already working on a fix")
+                raise HTTPException(409, f"{agent} is already working on a fix")
             notes = select_notes(deps.get_comments(body.asset_id, auth), owner_id, body.version_id, set(s["seen"]))
             if not notes:
                 return {"package": "", "notes": 0, "mode": body.mode, "note": "No new notes since the last send."}
@@ -100,7 +100,7 @@ def create_app(owner_id: str, root: Path, deps, today: Callable[[], str] = lambd
             if mode == "now" and s["runs"].get(today(), 0) >= MAX_RUNS_PER_DAY:
                 mode, why = "later", f" (today's limit of {MAX_RUNS_PER_DAY} Fix-now runs is used up)"
             elif mode == "now" and deps.link_for(body.asset_id) is None:
-                mode, why = "later", " (Fix now works only on Claude's own renders)"
+                mode, why = "later", f" (Fix now works only on {agent}'s own renders)"
             asset, version = deps.asset_info(body.asset_id, body.version_id, auth)
             with tempfile.TemporaryDirectory() as tmp:
                 video = deps.download(body.asset_id, body.version_id, Path(tmp), auth)
@@ -120,9 +120,9 @@ def create_app(owner_id: str, root: Path, deps, today: Callable[[], str] = lambd
                 with state() as s:
                     s["running"] = None
             return {"package": pkg.name, "notes": len(notes), "mode": "later",
-                    "note": f"Saved {len(notes)} note(s), but starting Claude failed: {e}"}
-        text = (f"Claude started on {len(notes)} note(s)." if mode == "now"
-                else f"Saved {len(notes)} note(s) for Claude{why}.")
+                    "note": f"Saved {len(notes)} note(s), but starting {agent} failed: {e}"}
+        text = (f"{agent} started on {len(notes)} note(s)." if mode == "now"
+                else f"Saved {len(notes)} note(s) for {agent}{why}.")
         return {"package": pkg.name, "notes": len(notes), "mode": mode, "note": text}
 
     return app
