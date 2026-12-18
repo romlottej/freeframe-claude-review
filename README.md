@@ -2,7 +2,9 @@
 
 Draw on a video, write what is wrong, press a button, get a fixed version back.
 
-This adds a review loop to [FreeFrame](https://github.com/Techiebutler/freeframe), an open-source, self-hosted video review app. Notes made in the player are packed up for Claude Code, which edits the video's source, renders it again and uploads the next version next to the old one.
+**Built on [FreeFrame](https://github.com/Techiebutler/freeframe) by Techiebutler.** FreeFrame is the open-source, self-hosted video review app: the player, the drawing tools, comments, versions and sharing are theirs. This repository holds a patch for it and the services around it. It is a separate personal project, not part of FreeFrame or endorsed by its authors.
+
+What I added is the loop: notes made in the player are packed up for Claude Code, which edits the video's source, renders it again and uploads the next version next to the old one.
 
 ![The player with a marked interval and safe zones](docs/player.png)
 
@@ -36,7 +38,7 @@ It runs unattended, so it gets as little as it needs:
 - Besides ffmpeg and the upload tools, a run may start only the render scripts in that video's own project folder.
 - One run at a time, five a day, one hour each. Older versions are kept.
 
-These limits lower the risk; they are not a sandbox. The model can edit files in the work folder, so run it on a machine where that is acceptable.
+These limits lower the risk; they are not a sandbox. The model can edit files in the work folder, including the render scripts it may start, so run it on a machine where that is acceptable.
 
 ## Two bugs worth knowing about
 
@@ -55,4 +57,5 @@ Tests:
 
 ## Credits
 
-FreeFrame is by Techiebutler, MIT licensed (`LICENSE.freeframe`). Built with Claude Code.
+- [FreeFrame](https://github.com/Techiebutler/freeframe), copyright Techiebutler, MIT licence. The patch contains parts of its code; the licence text is in `LICENSE.freeframe`.
+- Idea, direction and testing in daily use: Bence Gregus. The code was written with Claude Code.
