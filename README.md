@@ -67,7 +67,7 @@ This is a cleaned copy of a home setup, not an installer. Paths (`/srv/review`, 
 
 Tests:
 
-    pip install pytest fastapi httpx pillow
+    pip install pytest fastapi httpx respx pillow
     pytest -m "not live"
 
 ## Credits
