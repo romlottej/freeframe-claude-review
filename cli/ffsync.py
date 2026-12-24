@@ -47,7 +47,7 @@ def scan(root: Path, since: float, state: dict, now: float, pushed: set | None =
     return ready
 
 
-def sync_once(root, since, state, ff, now, pushed, share_with=None) -> list[str]:
+def sync_once(root, since, state, ff, now, pushed, share_with=None, save=lambda: None) -> list[str]:
     out = []
     ready = scan(root, since, state, now, pushed)
     if not ready:
@@ -63,6 +63,7 @@ def sync_once(root, since, state, ff, now, pushed, share_with=None) -> list[str]
             continue
         assets[key] = aid
         state[str(p)]["done"] = p.stat().st_mtime
+        save()  # after every file: a killed run must not upload the finished ones again
         out.append(f"{aid} {vid} {p}")
     return out
 
@@ -74,14 +75,18 @@ def main():
     from ffclient import FF, CONFIG_DIR
     ff = FF.from_config(CONFIG_DIR / "owner.json")
     claude_id = json.loads((CONFIG_DIR / "claude.json").read_text())["id"]
-    try:
-        for line in sync_once(ROOT, since, state, ff, time.time(), pushed, share_with=[claude_id]):
-            print(line)
-    finally:
+
+    def save():
         STATE.parent.mkdir(parents=True, exist_ok=True)
         tmp = STATE.with_suffix(".tmp")
         tmp.write_text(json.dumps(state))
         os.replace(tmp, STATE)
+
+    try:
+        for line in sync_once(ROOT, since, state, ff, time.time(), pushed, share_with=[claude_id], save=save):
+            print(line)
+    finally:
+        save()
 
 
 if __name__ == "__main__":

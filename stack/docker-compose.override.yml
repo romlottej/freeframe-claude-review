@@ -62,7 +62,7 @@ services:
     environment:
       TZ: Etc/UTC
     depends_on: {minio: {condition: service_healthy}}
-    mem_limit: 640m
+    mem_limit: 1g   # 640m: ffmpeg was killed on 1080x1920 films
   email_worker:
     environment:
       TZ: Etc/UTC

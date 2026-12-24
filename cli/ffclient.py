@@ -1,6 +1,7 @@
 """Small FreeFrame API client (bearer mode: no X-FF-Client header, tokens in the body)."""
 from __future__ import annotations
 
+import gc
 import json
 import mimetypes
 from pathlib import Path
@@ -110,6 +111,8 @@ class FF:
                 r.raise_for_status()
                 parts.append({"PartNumber": n, "ETag": r.headers["etag"]})
                 n += 1
+                del r, data
+                gc.collect()  # httpx keeps every sent chunk in a reference cycle; a 700 MB film hit the 300 MB limit of the service
         done = self.post("/upload/complete", {"s3_key": init["s3_key"], "upload_id": init["upload_id"],
                                              "asset_id": init["asset_id"], "version_id": init["version_id"],
                                              "parts": parts})

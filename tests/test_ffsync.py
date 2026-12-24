@@ -95,3 +95,18 @@ def test_sync_shares_new_project_with_claude(tmp_path):
     sync_once(tmp_path, T, st, FakeFF(), now=T + 20, pushed=set(), share_with=["claude-id"])
     sync_once(tmp_path, T, st, FakeFF(), now=T + 200, pushed=set(), share_with=["claude-id"])
     assert seen["m"] == ["claude-id"]
+
+
+def test_state_is_saved_after_every_file(tmp_path):
+    """a run that gets killed at the second film must not upload the first one again"""
+    class FakeFF:
+        def ensure_project(self, n, members=None): return "p"
+        def upload(self, path, *a, **k):
+            if Path(path).name == "b.mp4": raise KeyboardInterrupt
+            return "A", "v"
+    st = {}; saved = []
+    mk(tmp_path / "a.mp4"); mk(tmp_path / "b.mp4")
+    sync_once(tmp_path, T, st, FakeFF(), now=T + 20, pushed=set())
+    try: sync_once(tmp_path, T, st, FakeFF(), now=T + 200, pushed=set(), save=lambda: saved.append([k for k, v in st.items() if "done" in v]))
+    except KeyboardInterrupt: pass
+    assert [[Path(k).name for k in x] for x in saved] == [["a.mp4"]]
