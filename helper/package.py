@@ -92,7 +92,7 @@ def build_package(asset: dict, version: dict, notes: list[dict], video_path: Pat
     out = Path(out_root) / f"{datetime.now():%Y-%m-%d_%H%M}_{slug(asset['name'])}_v{n}"
     (out / "frames").mkdir(parents=True, exist_ok=True)
     md = [f"# Review notes: {asset['name']} v{n}", "",
-          f"{len(notes)} note(s) from the owner. Frames in frames/ have the drawing in the colour the owner picked; a note may name a shape by its colour.", ""]
+          f"{len(notes)} note(s) from the owner. Frames in frames/ have the drawing in the colours the owner picked. The colours are part of the note: it may name a shape by its colour, and shapes in different colours can mean different things.", ""]
     with tempfile.TemporaryDirectory() as tmp:
         for i, note in enumerate(notes, 1):
             ann = (note.get("annotation") or {}).get("drawing_data")

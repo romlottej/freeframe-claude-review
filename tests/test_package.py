@@ -83,6 +83,35 @@ def test_unreadable_colour_is_drawn_yellow_and_not_named(bad):
     assert shape_summary(data, 300, 200).startswith("box ")
 
 
+def _layers(*shapes):
+    """What our patched page saves: the shapes as they ended up after moving, turning and reshaping."""
+    return {"_canvasWidth": 300, "_canvasHeight": 200, "objects": [{"type": "Path", "stroke": "#000000", "path": [["M", 0, 0]]}],
+            "_shapes": list(shapes)}
+
+
+def test_layers_win_over_the_raw_objects():
+    data = _layers({"kind": "arrow", "colour": "#34C759", "pts": [[10, 10], [100, 50]]},
+                   {"kind": "box", "colour": "#AF52DE", "pts": [[150, 20], [250, 20], [250, 80], [150, 80]]},
+                   {"kind": "pen", "colour": "#FF9500", "pts": [[10, 150], [60, 170]]})
+    assert shape_summary(data, 600, 400) == (
+        "green arrow (20,20)→(200,100); purple box (300,40)-(500,160); orange pen stroke around (20,300)-(120,340)")
+    img = draw_shapes(Image.new("RGB", (600, 400), "white"), data)
+    assert img.getpixel((110, 60)) == (0x34, 0xC7, 0x59)
+    assert img.getpixel((400, 40)) == (0xAF, 0x52, 0xDE)
+
+
+def test_turned_box_is_drawn_turned():
+    data = _layers({"kind": "box", "colour": "#34C759", "pts": [[150, 20], [230, 100], [150, 180], [70, 100]]})
+    img = draw_shapes(Image.new("RGB", (300, 200), "white"), data)
+    assert img.getpixel((190, 61)) == (0x34, 0xC7, 0x59)  # on its side
+    assert img.getpixel((72, 22)) == (255, 255, 255)  # corner of the upright box around it
+    assert shape_summary(data, 300, 200) == "green box turned 45°, corners (150,20) (230,100) (150,180) (70,100)"
+
+
+def test_emptied_layer_list_draws_nothing():
+    assert shape_summary(_layers(), 300, 200) == ""
+
+
 def test_timecode_format():
     assert timecode(3.4) == "00:00:03.40"
     assert timecode(3725.125) == "01:02:05.13"

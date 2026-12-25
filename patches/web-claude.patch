@@ -132,7 +132,7 @@ index 1d0ea7d..dbbc8bd 100644
  
          {/* Empty state */}
 diff --git a/apps/web/app/(dashboard)/projects/[id]/assets/[assetId]/page.tsx b/apps/web/app/(dashboard)/projects/[id]/assets/[assetId]/page.tsx
-index bfea17f..4cd40f3 100644
+index bfea17f..14e7ff6 100644
 --- a/apps/web/app/(dashboard)/projects/[id]/assets/[assetId]/page.tsx
 +++ b/apps/web/app/(dashboard)/projects/[id]/assets/[assetId]/page.tsx
 @@ -42,13 +42,15 @@ import {
@@ -153,7 +153,15 @@ index bfea17f..4cd40f3 100644
  import { assetTypeLabel, assetDisplayName, nameWithExtension } from '@/lib/file-kinds'
  import { usePageTitle } from '@/hooks/use-page-title'
  import type { Project, AssetResponse, ProjectMember, FolderTreeNode, ProjectRole } from '@/types'
-@@ -374,8 +376,9 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
+@@ -73,7 +75,6 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
+   const setExtraCrumbs = useBreadcrumbStore((s) => s.setExtraCrumbs)
+   const setLabel = useBreadcrumbStore((s) => s.setLabel)
+   usePageTitle(asset?.name ?? null)
+-  const [annotationData, setAnnotationData] = useState<Record<string, unknown> | null>(null)
+   const [activeTab, setActiveTab] = useState<'comments' | 'fields'>('comments')
+   // Open on a desktop-width viewport, closed on a phone. A 360px sidebar on a
+   // 390px screen left roughly 30px for the video (#331). The share screen has
+@@ -374,17 +375,24 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
      parentId?: string,
      visibility?: string,
      mentionUserIds?: string[],
@@ -164,10 +172,13 @@ index bfea17f..4cd40f3 100644
        body,
        timecodeStart,
        timecodeEnd,
-@@ -384,6 +387,13 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
+-      annotation || annotationData || undefined,
++      annotation,
+       parentId,
        visibility,
        mentionUserIds,
      )
+-    setAnnotationData(null)
 +    if (pictures?.length) {
 +      // The note is saved by now. A throw here would keep its text in the box
 +      // and have it sent twice, so a picture that fails is only reported.
@@ -175,18 +186,41 @@ index bfea17f..4cd40f3 100644
 +      void globalMutate(`/assets/${made.asset_id}/comments?version_id=${made.version_id}`)
 +      if (failed.length) toast.error(`Note saved, but not the picture: ${failed.join(', ')}`)
 +    }
-     setAnnotationData(null)
      refetchComments()
    }
-@@ -599,6 +609,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
+ 
+@@ -485,9 +493,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
+               <>
+                 <AnnotationOverlay key={focusedCommentId ?? 'none'} />
+                 {isDrawingMode && (
+-                  <AnnotationCanvas
+-                    onSave={(data) => setAnnotationData(data)}
+-                  />
++                  <AnnotationCanvas />
+                 )}
+               </>
+             }
+@@ -513,9 +519,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
+                 <>
+                   <AnnotationOverlay key={focusedCommentId ?? 'none'} />
+                   {isDrawingMode && (
+-                    <AnnotationCanvas
+-                      onSave={(data) => setAnnotationData(data)}
+-                    />
++                    <AnnotationCanvas />
+                   )}
+                 </>
+               }
+@@ -599,7 +603,7 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
        projectId={asset.project_id}
        assetType={asset.asset_type}
        onSubmit={handleSubmitComment}
+-      annotationData={annotationData}
 +      allowPictures
-       annotationData={annotationData}
      />
    ) : null
-@@ -795,10 +806,30 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
+ 
+@@ -795,10 +799,30 @@ function ReviewScreenInner({ projectId }: { projectId: string }) {
              onClick={() => versionFileInputRef.current?.click()}
              className="inline-flex items-center gap-1.5 rounded-md px-2.5 h-8 text-xs font-medium border border-border text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors"
              title="Upload new version"
@@ -572,10 +606,19 @@ index 0000000..1c1a1ee
 +  );
 +}
 diff --git a/apps/web/components/review/comment-input.tsx b/apps/web/components/review/comment-input.tsx
-index cf1b475..9235cd4 100644
+index cf1b475..b40f456 100644
 --- a/apps/web/components/review/comment-input.tsx
 +++ b/apps/web/components/review/comment-input.tsx
-@@ -18,6 +18,7 @@ import {
+@@ -11,13 +11,15 @@ import {
+   Clock,
+   ChevronLeft,
+   ChevronDown,
+-  MousePointer,
++  MousePointer2,
++  MoveUpRight,
+   Square,
+   Minus,
+   RotateCcw,
    Trash2,
    Globe,
    Lock,
@@ -583,7 +626,7 @@ index cf1b475..9235cd4 100644
  } from "lucide-react";
  import { cn, formatTime, formatTimecode, formatFrames } from "@/lib/utils";
  import { useReviewStore } from "@/stores/review-store";
-@@ -25,6 +26,8 @@ import { useReview } from "./review-provider";
+@@ -25,6 +27,8 @@ import { useReview } from "./review-provider";
  import { useDrawing } from "@/hooks/use-drawing";
  import { api } from "@/lib/api";
  import { resolveSubmitTimecode } from "@/lib/resolve-submit-timecode";
@@ -592,7 +635,7 @@ index cf1b475..9235cd4 100644
  import type { User } from "@/types";
  
  // ─── Types ────────────────────────────────────────────────────────────────────
-@@ -43,7 +46,10 @@ interface CommentInputProps {
+@@ -43,7 +47,10 @@ interface CommentInputProps {
      parentId?: string,
      visibility?: string,
      mentionUserIds?: string[],
@@ -603,7 +646,42 @@ index cf1b475..9235cd4 100644
    onCancelReply?: () => void;
    onPauseVideo?: () => void;
    /** Compare mode: pane-local playhead seconds; replaces the global store playheadTime. */
-@@ -208,6 +214,7 @@ export function CommentInput({
+@@ -89,24 +96,25 @@ const EMOJIS = [
+   "👏",
+ ];
+ 
+-type DrawingTool = "pen" | "rectangle" | "arrow" | "line";
++type DrawingTool = "select" | "pen" | "rectangle" | "arrow" | "line";
+ 
+ const DRAW_TOOLS: {
+   id: DrawingTool;
+   icon: React.ElementType;
+   label: string;
+ }[] = [
+-  { id: "pen", icon: Pencil, label: "Pencil" },
+-  { id: "arrow", icon: MousePointer, label: "Arrow" },
+-  { id: "line", icon: Minus, label: "Line" },
+-  { id: "rectangle", icon: Square, label: "Rectangle" },
++  { id: "select", icon: MousePointer2, label: "Select: move, turn, reshape (V)" },
++  { id: "pen", icon: Pencil, label: "Pencil (B)" },
++  { id: "line", icon: Minus, label: "Line (L)" },
++  { id: "arrow", icon: MoveUpRight, label: "Arrow (A)" },
++  { id: "rectangle", icon: Square, label: "Rectangle (R)" },
+ ];
+ 
+ const DRAW_COLORS = [
+-  "#AF52DE", // purple
+-  "#FF9500", // orange
+-  "#34C759", // green
+-  "#FF3B30", // red
++  { hex: "#AF52DE", label: "Purple" },
++  { hex: "#FF9500", label: "Orange" },
++  { hex: "#34C759", label: "Green" },
++  { hex: "#FF3B30", label: "Red" },
+ ];
+ 
+ // ─── @mention dropdown ────────────────────────────────────────────────────────
+@@ -208,12 +216,14 @@ export function CommentInput({
    annotationActive,
    onToggleAnnotation,
    allowInternal = true,
@@ -611,7 +689,14 @@ index cf1b475..9235cd4 100644
    className,
  }: CommentInputProps) {
    const {
-@@ -223,8 +230,16 @@ export function CommentInput({
+     isDrawingMode,
+     drawingTool,
+     drawingColor,
++    drawingSelected,
+     playheadTime: storePlayheadTime,
+     timeFormat,
+     pendingAnnotation,
+@@ -223,8 +233,16 @@ export function CommentInput({
      setDrawingColor,
      setPendingAnnotation,
      setActiveAnnotation,
@@ -628,7 +713,16 @@ index cf1b475..9235cd4 100644
  
    // Compare mode drives drawing per-pane. When `annotationActive` is provided it
    // replaces the global `isDrawingMode` for every drawing-UI decision here, so
-@@ -250,6 +265,32 @@ export function CommentInput({
+@@ -237,7 +255,7 @@ export function CommentInput({
+ 
+   const { pauseVideo } = useReview();
+ 
+-  const { clear, undo, getJSON } = useDrawing();
++  const { clear, remove, undo, recolour, getJSON } = useDrawing();
+ 
+   const [body, setBody] = React.useState("");
+   const [mentionUserIds, setMentionUserIds] = React.useState<string[]>([]);
+@@ -250,6 +268,32 @@ export function CommentInput({
    const [timecodeAttached, setTimecodeAttached] = React.useState(true);
    const visRef = React.useRef<HTMLDivElement>(null);
  
@@ -661,7 +755,7 @@ index cf1b475..9235cd4 100644
    // Emoji picker state
    const [emojiOpen, setEmojiOpen] = React.useState(false);
    const emojiRef = React.useRef<HTMLDivElement>(null);
-@@ -288,13 +329,13 @@ export function CommentInput({
+@@ -288,13 +332,13 @@ export function CommentInput({
    function displayTime(seconds: number): string {
      switch (timeFormat) {
        case "frames":
@@ -678,7 +772,7 @@ index cf1b475..9235cd4 100644
      }
    }
    const hasAnnotation =
-@@ -411,18 +452,22 @@ export function CommentInput({
+@@ -411,18 +455,22 @@ export function CommentInput({
          playheadTime,
        });
  
@@ -703,7 +797,7 @@ index cf1b475..9235cd4 100644
        // Drawing-state cleanup touches the SHARED singleton canvas + global store,
        // so gate it on ownership: an inactive compare pane (captureAnnotation false)
        // must NOT clear() the other pane's in-progress drawing or flip the global
-@@ -469,7 +514,22 @@ export function CommentInput({
+@@ -469,7 +517,22 @@ export function CommentInput({
              {/* Inline timecode badge — show when timecode attached (normal mode) or in drawing mode */}
              {hasTimecode && (timecodeAttached || drawingActive) && (
                <span className="shrink-0 ml-2.5 mt-[9px] rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[11px] text-amber-400 leading-none select-none">
@@ -727,7 +821,7 @@ index cf1b475..9235cd4 100644
                </span>
              )}
              <textarea
-@@ -481,6 +541,12 @@ export function CommentInput({
+@@ -481,6 +544,12 @@ export function CommentInput({
                value={body}
                onChange={handleTextChange}
                onKeyDown={handleKeyDown}
@@ -740,7 +834,7 @@ index cf1b475..9235cd4 100644
                onClick={() => {
                  pauseVideo();
                  onPauseVideo?.();
-@@ -502,6 +568,28 @@ export function CommentInput({
+@@ -502,6 +571,28 @@ export function CommentInput({
            )}
          </div>
  
@@ -769,7 +863,55 @@ index cf1b475..9235cd4 100644
          {error && <p className="mt-1.5 text-xs text-red-400">{error}</p>}
        </div>
  
-@@ -585,7 +673,11 @@ export function CommentInput({
+@@ -527,6 +618,8 @@ export function CommentInput({
+                   key={tool.id}
+                   onClick={() => setDrawingTool(tool.id as DrawingTool)}
+                   title={tool.label}
++                  aria-label={tool.label}
++                  aria-pressed={drawingTool === tool.id}
+                   className={cn(
+                     "h-7 w-7 flex items-center justify-center rounded-md transition-colors",
+                     drawingTool === tool.id
+@@ -541,10 +634,16 @@ export function CommentInput({
+ 
+             <div className="w-px h-4 bg-white/10 mx-0.5" />
+ 
+-            {DRAW_COLORS.map((color) => (
++            {DRAW_COLORS.map(({ hex: color, label }) => (
+               <button
+                 key={color}
+-                onClick={() => setDrawingColor(color)}
++                onClick={() => {
++                  setDrawingColor(color);
++                  recolour(color);
++                }}
++                title={label}
++                aria-label={label}
++                aria-pressed={drawingColor === color}
+                 className={cn(
+                   "w-5 h-5 rounded-full transition-all shrink-0",
+                   drawingColor === color
+@@ -560,14 +659,16 @@ export function CommentInput({
+             <button
+               onClick={undo}
+               className="h-7 w-7 flex items-center justify-center rounded-md text-text-tertiary hover:bg-bg-tertiary hover:text-text-secondary transition-colors"
+-              title="Undo"
++              title="Undo (Ctrl+Z)"
++              aria-label="Undo"
+             >
+               <RotateCcw className="h-3.5 w-3.5" />
+             </button>
+             <button
+-              onClick={clear}
++              onClick={remove}
+               className="h-7 w-7 flex items-center justify-center rounded-md text-text-tertiary hover:bg-bg-tertiary hover:text-text-secondary transition-colors"
+-              title="Clear"
++              title={drawingSelected > 0 ? "Delete the selected shape (Del)" : "Delete all shapes"}
++              aria-label={drawingSelected > 0 ? "Delete the selected shape" : "Delete all shapes"}
+             >
+               <Trash2 className="h-3.5 w-3.5" />
+             </button>
+@@ -585,7 +686,11 @@ export function CommentInput({
                        ? "text-amber-400 bg-amber-400/10"
                        : "text-text-tertiary hover:bg-bg-tertiary hover:text-text-secondary",
                    )}
@@ -782,7 +924,7 @@ index cf1b475..9235cd4 100644
                    title={
                      timecodeAttached ? "Detach timecode" : "Attach timecode"
                    }
-@@ -594,6 +686,29 @@ export function CommentInput({
+@@ -594,6 +699,29 @@ export function CommentInput({
                  </button>
                )}
  
@@ -812,7 +954,7 @@ index cf1b475..9235cd4 100644
                {/* Draw annotation — hidden for audio */}
                {canAnnotate && (
                  <button
-@@ -603,13 +718,48 @@ export function CommentInput({
+@@ -603,13 +731,48 @@ export function CommentInput({
                        ? "text-accent bg-accent/10"
                        : "text-text-tertiary hover:bg-bg-tertiary hover:text-text-secondary",
                    )}
@@ -1655,6 +1797,664 @@ index 7e9ad98..a2c1da0 100644
    author: {
      id: string
      name: string
+diff --git a/apps/web/hooks/use-drawing.ts b/apps/web/hooks/use-drawing.ts
+index 770b0f5..b151528 100644
+--- a/apps/web/hooks/use-drawing.ts
++++ b/apps/web/hooks/use-drawing.ts
+@@ -1,55 +1,335 @@
+ 'use client'
+ 
+-import { useCallback, useEffect, useRef, useState } from 'react'
++import { useCallback, useEffect, useRef } from 'react'
++import type * as Fabric from 'fabric'
+ import { useReviewStore } from '@/stores/review-store'
++import { dress, makeLine, sceneShapes, setEnds, snap45, stretch, type Pt, type ShapeKind } from '@/lib/drawing-shapes'
+ 
+ // ─── Types ────────────────────────────────────────────────────────────────────
+ 
+-export type DrawingTool = 'pen' | 'rectangle' | 'arrow' | 'line'
++export type DrawingTool = 'select' | 'pen' | 'rectangle' | 'arrow' | 'line'
+ 
+ export interface UseDrawingReturn {
+   canvasRef: React.RefObject<HTMLCanvasElement | null>
+   resize: (width: number, height: number) => void
++  /** Empty the canvas and forget its history. */
+   clear: () => void
++  /** Delete the selected shapes, or all of them when none is selected. Can be undone. */
++  remove: () => void
+   undo: () => void
++  redo: () => void
++  /** Give the selected shapes this colour. */
++  recolour: (colour: string) => void
+   getJSON: () => Record<string, unknown>
+   loadJSON: (json: Record<string, unknown>) => void
+ }
+ 
+-const MAX_HISTORY = 20
++const MAX_HISTORY = 50
++/** A press that moves less than this is a click, not a shape. */
++const MIN_SIZE = 4
+ 
+ // ─── Shared singleton state ───────────────────────────────────────────────────
+-
+-let sharedFabric: import('fabric').Canvas | null = null
+-let sharedHistory: string[] = []
+-let sharedIsLoading = false
++// The canvas and the toolbar are different components; both use this one canvas.
++
++let sharedFabric: Fabric.Canvas | null = null
++let fabricModule: typeof Fabric | null = null
++/** A drawing as it was, with the canvas size it was made on. */
++type Snapshot = { json: string; w: number; h: number }
++let sharedHistory: Snapshot[] = []
++let sharedFuture: Snapshot[] = []
++/** Changes made by code (undo, a shape being dragged out) are not undo steps. */
++let quiet = false
+ let sharedPendingSize: { w: number; h: number } | null = null
+ 
+-// Notify all hook consumers when canvas becomes ready
+-let readyListeners: Array<() => void> = []
+-function onCanvasReady(cb: () => void) {
+-  readyListeners.push(cb)
+-  return () => { readyListeners = readyListeners.filter((l) => l !== cb) }
++const store = () => useReviewStore.getState()
++const snapshot = (): Snapshot => ({
++  json: JSON.stringify(sharedFabric!.toJSON()),
++  w: sharedFabric!.width,
++  h: sharedFabric!.height,
++})
++
++function saveHistory() {
++  if (quiet || !sharedFabric) return
++  const now = snapshot()
++  if (sharedHistory[sharedHistory.length - 1]?.json === now.json) return
++  sharedHistory.push(now)
++  if (sharedHistory.length > MAX_HISTORY) sharedHistory.shift()
++  sharedFuture = []
++}
++
++/** The box posts the last non-empty drawing it was given, so an emptied canvas has to say so. */
++function forgetIfEmpty() {
++  if (sharedFabric && sharedFabric.getObjects().length === 0) store().setPendingAnnotation(null)
++}
++
++// ─── Tools ────────────────────────────────────────────────────────────────────
++
++/** Select reaches every shape; a drawing tool only the one just drawn, so a new shape can start on top of others. */
++function arm() {
++  const canvas = sharedFabric
++  if (!canvas) return
++  const { drawingTool } = store()
++  const active = canvas.getActiveObjects()
++  for (const o of canvas.getObjects()) {
++    const reachable = drawingTool === 'select' || active.includes(o)
++    o.evented = reachable
++    o.selectable = reachable
++  }
++  if (store().drawingSelected !== active.length) store().setDrawingSelected(active.length)
++}
++
++function syncTool() {
++  const canvas = sharedFabric
++  if (!canvas || !fabricModule) return
++  const { drawingTool, drawingColor, brushSize, isDrawingMode } = store()
++  canvas.isDrawingMode = isDrawingMode && drawingTool === 'pen'
++  if (canvas.isDrawingMode) {
++    const brush = new fabricModule.PencilBrush(canvas)
++    brush.color = drawingColor
++    brush.width = brushSize
++    canvas.freeDrawingBrush = brush
++  }
++  canvas.selection = drawingTool === 'select'
++  canvas.defaultCursor = drawingTool === 'select' ? 'default' : 'crosshair'
++  canvas.setCursor(canvas.defaultCursor)
++  arm()
++}
++
++useReviewStore.subscribe((s, p) => {
++  if (s.drawingTool !== p.drawingTool && s.drawingTool !== 'select' && sharedFabric) {
++    sharedFabric.discardActiveObject()
++    sharedFabric.requestRenderAll()
++  }
++  if (
++    s.drawingTool !== p.drawingTool ||
++    s.drawingColor !== p.drawingColor ||
++    s.brushSize !== p.brushSize ||
++    s.isDrawingMode !== p.isDrawingMode
++  ) {
++    syncTool()
++  }
++})
++
++/** Mouse and touch on the canvas: drag out a line, arrow or rectangle, then leave it selected. */
++function wire(canvas: Fabric.Canvas, f: typeof Fabric) {
++  let draft: Fabric.FabricObject | null = null
++  let start: Pt = { x: 0, y: 0 }
++
++  canvas.on('mouse:down', ({ e, target }) => {
++    // The canvas does not take focus by itself: keys would still go to the note's text.
++    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
++    const { drawingTool, drawingColor } = store()
++    if (drawingTool === 'select' || drawingTool === 'pen' || target || draft) return
++    start = canvas.getScenePoint(e)
++    quiet = true
++    if (drawingTool === 'rectangle') {
++      draft = new f.Rect({
++        left: start.x, top: start.y, originX: 'left', originY: 'top', width: 0, height: 0,
++        stroke: drawingColor, strokeWidth: 2, fill: 'transparent',
++      })
++      ;(draft as Fabric.FabricObject & { kind?: ShapeKind }).kind = 'box'
++    } else {
++      draft = makeLine(f, drawingTool, start, start, drawingColor)
++    }
++    draft.evented = false
++    canvas.add(draft)
++  })
++
++  canvas.on('mouse:move', ({ e }) => {
++    if (!draft) return
++    let p: Pt = canvas.getScenePoint(e)
++    if (draft instanceof f.Path) {
++      if (e.shiftKey) p = snap45(start, p)
++      setEnds(draft, start, p)
++    } else {
++      let [w, h] = [p.x - start.x, p.y - start.y]
++      if (e.shiftKey) {
++        const side = Math.max(Math.abs(w), Math.abs(h))
++        ;[w, h] = [side * (Math.sign(w) || 1), side * (Math.sign(h) || 1)]
++      }
++      draft.set({ left: Math.min(start.x, start.x + w), top: Math.min(start.y, start.y + h), width: Math.abs(w), height: Math.abs(h) })
++      draft.setCoords()
++    }
++    canvas.requestRenderAll()
++  })
++
++  canvas.on('mouse:up', () => {
++    if (!draft) return
++    const shape = draft
++    draft = null
++    if (Math.hypot(shape.width, shape.height) < MIN_SIZE) {
++      canvas.remove(shape)
++      quiet = false
++      return
++    }
++    quiet = false
++    dress(f, shape)
++    canvas.setActiveObject(shape)
++    canvas.requestRenderAll()
++    saveHistory()
++  })
++
++  canvas.on('path:created', ({ path }) => {
++    ;(path as Fabric.FabricObject & { kind?: ShapeKind }).kind = 'pen'
++    dress(f, path)
++    arm()
++    saveHistory()
++  })
++
++  const selected = () => {
++    const active = canvas.getActiveObject()
++    if (active instanceof f.ActiveSelection) dress(f, active)
++    arm()
++  }
++  canvas.on('selection:created', selected)
++  canvas.on('selection:updated', selected)
++  canvas.on('selection:cleared', arm)
++  canvas.on('object:modified', saveHistory)
++}
++
++// ─── Actions ──────────────────────────────────────────────────────────────────
++
++async function restore({ json, w, h }: { json: string | Record<string, unknown>; w: number; h: number }) {
++  const canvas = sharedFabric
++  if (!canvas || !fabricModule) return
++  quiet = true
++  try {
++    canvas.discardActiveObject()
++    await canvas.loadFromJSON(json)
++    stretch(canvas.getObjects(), canvas.width / w, canvas.height / h)
++    canvas.getObjects().forEach((o) => dress(fabricModule!, o))
++    arm()
++    canvas.requestRenderAll()
++    forgetIfEmpty()
++  } finally {
++    quiet = false
++  }
++}
++
++function undo() {
++  if (!sharedFabric || quiet || sharedHistory.length <= 1) return
++  sharedFuture.push(sharedHistory.pop()!)
++  void restore(sharedHistory[sharedHistory.length - 1])
++}
++
++function redo() {
++  if (!sharedFabric || quiet) return
++  const next = sharedFuture.pop()
++  if (!next) return
++  sharedHistory.push(next)
++  void restore(next)
++}
++
++function remove() {
++  const canvas = sharedFabric
++  if (!canvas || quiet) return
++  const active = canvas.getActiveObjects()
++  const gone = active.length > 0 ? active : canvas.getObjects()
++  canvas.discardActiveObject()
++  canvas.remove(...gone)
++  canvas.requestRenderAll()
++  saveHistory()
++  forgetIfEmpty()
++}
++
++function recolour(colour: string) {
++  const active = sharedFabric?.getActiveObjects() ?? []
++  if (!sharedFabric || active.length === 0) return
++  for (const o of active) {
++    o.set('stroke', colour)
++    if ((o as Fabric.FabricObject & { kind?: ShapeKind }).kind === 'arrow') o.set('fill', colour)
++  }
++  sharedFabric.requestRenderAll()
++  saveHistory()
++}
++
++function clear() {
++  if (!sharedFabric) return
++  sharedFabric.clear()
++  sharedHistory = [snapshot()]
++  sharedFuture = []
++  arm()
++}
++
++// ─── Keys ─────────────────────────────────────────────────────────────────────
++
++const TOOL_KEYS: Record<string, DrawingTool> = { KeyV: 'select', KeyB: 'pen', KeyA: 'arrow', KeyL: 'line', KeyR: 'rectangle' }
++
++/** Returns true when the key belonged to the drawing. */
++export function handleDrawingKey(e: KeyboardEvent): boolean {
++  const canvas = sharedFabric
++  if (!canvas || !store().isDrawingMode) return false
++  const t = e.target
++  if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) return false
++  if (t instanceof Element && t.closest('[role="dialog"] input, [role="menu"], [role="listbox"], [role="slider"]')) return false
++
++  const mod = e.ctrlKey || e.metaKey
++  const active = canvas.getActiveObject()
++  if (mod && e.code === 'KeyZ') {
++    if (e.shiftKey) redo()
++    else undo()
++    return true
++  }
++  if (mod && (e.code === 'BracketLeft' || e.code === 'BracketRight')) {
++    if (!active) return true
++    for (const o of canvas.getActiveObjects()) {
++      if (e.code === 'BracketRight') canvas.bringObjectForward(o)
++      else canvas.sendObjectBackwards(o)
++    }
++    canvas.requestRenderAll()
++    saveHistory()
++    return true
++  }
++  if (mod || e.altKey) return false
++  if (TOOL_KEYS[e.code]) {
++    store().setDrawingTool(TOOL_KEYS[e.code])
++    return true
++  }
++  if (e.key === 'Escape' && active) {
++    canvas.discardActiveObject()
++    canvas.requestRenderAll()
++    return true
++  }
++  if (e.key === 'Delete' || e.key === 'Backspace') {
++    if (active) remove()
++    return true
++  }
++  if (e.key.startsWith('Arrow')) {
++    // Always ours while drawing: the page would open the next asset and drop the drawing.
++    if (active) {
++      const step = e.shiftKey ? 10 : 1
++      active.set({
++        left: active.left + (e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0),
++        top: active.top + (e.key === 'ArrowDown' ? step : e.key === 'ArrowUp' ? -step : 0),
++      })
++      active.setCoords()
++      canvas.requestRenderAll()
++      saveHistory()
++    }
++    return true
++  }
++  return false
+ }
+-function notifyCanvasReady() {
+-  readyListeners.forEach((cb) => cb())
++
++if (typeof window !== 'undefined') {
++  // Capture: before the player's and the page's own shortcuts.
++  window.addEventListener(
++    'keydown',
++    (e) => {
++      if (!handleDrawingKey(e)) return
++      e.preventDefault()
++      e.stopImmediatePropagation()
++    },
++    true,
++  )
+ }
+ 
+ // ─── Hook ─────────────────────────────────────────────────────────────────────
+ 
+ export function useDrawing(): UseDrawingReturn {
+   const canvasRef = useRef<HTMLCanvasElement>(null)
+-  const [canvasReady, setCanvasReady] = useState(!!sharedFabric)
+-
+-  const { drawingTool, drawingColor, brushSize, isDrawingMode } = useReviewStore()
+-
+-  // Listen for canvas ready notifications (for consumers without the canvas element)
+-  useEffect(() => {
+-    if (sharedFabric) { setCanvasReady(true); return }
+-    return onCanvasReady(() => setCanvasReady(true))
+-  }, [isDrawingMode])
++  const isDrawingMode = useReviewStore((s) => s.isDrawingMode)
+ 
+-  // ─── Bootstrap Fabric.js ────────────────────────────────────────────────────
+   // Re-runs when isDrawingMode toggles so late-mounted canvas elements get initialized.
+   useEffect(() => {
+     if (typeof window === 'undefined') return
+@@ -69,6 +349,8 @@ export function useDrawing(): UseDrawingReturn {
+     const init = async () => {
+       const mod = await import('fabric')
+       if (disposed) return
++      fabricModule = mod
++      mod.FabricObject.customProperties = ['kind']
+ 
+       // Dispose any existing canvas (might be on a stale/detached element)
+       if (sharedFabric) {
+@@ -79,14 +361,15 @@ export function useDrawing(): UseDrawingReturn {
+       const canvas = new mod.Canvas(el, {
+         selection: false,
+         renderOnAddRemove: true,
+-        skipTargetFind: true,
+-        hoverCursor: 'crosshair',
+-        moveCursor: 'crosshair',
+-        defaultCursor: 'crosshair',
++        preserveObjectStacking: true,
++        uniformScaling: false, // corners reshape freely, Shift keeps the proportions
++        targetFindTolerance: 8,
++        hoverCursor: 'move',
++        moveCursor: 'move',
+       })
+ 
+       sharedFabric = canvas
+-      notifyCanvasReady()
++      quiet = false
+ 
+       // Use pre-captured parent dimensions, or pending size, or fallback
+       const w = sharedPendingSize?.w ?? parentW
+@@ -96,29 +379,10 @@ export function useDrawing(): UseDrawingReturn {
+       }
+       sharedPendingSize = null
+ 
+-      // Apply initial drawing settings immediately
+-      if (isDrawingMode) {
+-        canvas.isDrawingMode = true
+-        const brush = new mod.PencilBrush(canvas)
+-        brush.color = drawingColor
+-        brush.width = brushSize
+-        canvas.freeDrawingBrush = brush
+-      }
+-
+-      sharedHistory = [JSON.stringify(canvas.toJSON())]
+-
+-      const saveHistory = () => {
+-        if (sharedIsLoading || !sharedFabric) return
+-        const json = JSON.stringify(sharedFabric.toJSON())
+-        if (sharedHistory[sharedHistory.length - 1] !== json) {
+-          if (sharedHistory.length >= MAX_HISTORY) sharedHistory.shift()
+-          sharedHistory.push(json)
+-        }
+-      }
+-
+-      canvas.on('object:added', saveHistory)
+-      canvas.on('object:modified', saveHistory)
+-      canvas.on('object:removed', saveHistory)
++      sharedHistory = [snapshot()]
++      sharedFuture = []
++      wire(canvas, mod)
++      syncTool()
+     }
+ 
+     init()
+@@ -128,170 +392,15 @@ export function useDrawing(): UseDrawingReturn {
+     }
+   }, [isDrawingMode])
+ 
+-  // ─── Sync tool / color / brush size ─────────────────────────────────────────
+-  useEffect(() => {
+-    if (typeof window === 'undefined') return
+-    const canvas = sharedFabric
+-    if (!canvas) return
+-
+-    if (!isDrawingMode) {
+-      canvas.isDrawingMode = false
+-      return
+-    }
+-
+-    const applyTool = async () => {
+-      const mod = await import('fabric')
+-
+-      // Deselect any active object
+-      canvas.discardActiveObject()
+-      canvas.renderAll()
+-
+-      if (drawingTool === 'pen') {
+-        canvas.isDrawingMode = true
+-        const brush = new mod.PencilBrush(canvas)
+-        brush.color = drawingColor
+-        brush.width = brushSize
+-        canvas.freeDrawingBrush = brush
+-      } else {
+-        // For shapes (rectangle, arrow, line) we handle via mouse events
+-        canvas.isDrawingMode = false
+-      }
+-    }
+-
+-    applyTool()
+-  }, [drawingTool, drawingColor, brushSize, isDrawingMode, canvasReady])
+-
+-  // ─── Shape drawing (rectangle, arrow, line) ─────────────────────────────────
+-  useEffect(() => {
+-    if (typeof window === 'undefined') return
+-    if (!isDrawingMode) return
+-    if (drawingTool !== 'rectangle' && drawingTool !== 'arrow' && drawingTool !== 'line') return
+-
+-    const canvas = sharedFabric
+-    if (!canvas) return
+-
+-    let startX = 0
+-    let startY = 0
+-    let activeShape: import('fabric').FabricObject | null = null
+-    let drawing = false
+-
+-    const handleMouseDown = async (opt: import('fabric').TPointerEventInfo) => {
+-      const mod = await import('fabric')
+-      const pointer = canvas.getScenePoint(opt.e as MouseEvent)
+-      startX = pointer.x
+-      startY = pointer.y
+-      drawing = true
+-
+-      if (drawingTool === 'rectangle') {
+-        const rect = new mod.Rect({
+-          left: pointer.x,
+-          top: pointer.y,
+-          originX: 'left',
+-          originY: 'top',
+-          width: 0,
+-          height: 0,
+-          stroke: drawingColor,
+-          strokeWidth: 2,
+-          fill: 'transparent',
+-          selectable: false,
+-          evented: false,
+-          hasControls: false,
+-          hasBorders: false,
+-        })
+-        canvas.add(rect)
+-        activeShape = rect
+-      }
+-
+-      if (drawingTool === 'arrow' || drawingTool === 'line') {
+-        const line = new mod.Line([pointer.x, pointer.y, pointer.x, pointer.y], {
+-          stroke: drawingColor,
+-          strokeWidth: 2,
+-          selectable: false,
+-          evented: false,
+-          hasControls: false,
+-          hasBorders: false,
+-        })
+-        canvas.add(line)
+-        activeShape = line
+-      }
+-    }
+-
+-    const handleMouseMove = async (opt: import('fabric').TPointerEventInfo) => {
+-      if (!drawing || !activeShape) return
+-      const mod = await import('fabric')
+-      const pointer = canvas.getScenePoint(opt.e as MouseEvent)
+-
+-      if (drawingTool === 'rectangle' && activeShape instanceof mod.Rect) {
+-        activeShape.set({
+-          left: Math.min(startX, pointer.x),
+-          top: Math.min(startY, pointer.y),
+-          width: Math.abs(pointer.x - startX),
+-          height: Math.abs(pointer.y - startY),
+-        })
+-        canvas.renderAll()
+-      }
+-
+-      if ((drawingTool === 'arrow' || drawingTool === 'line') && activeShape instanceof mod.Line) {
+-        activeShape.set({ x2: pointer.x, y2: pointer.y })
+-        canvas.renderAll()
+-      }
+-    }
+-
+-    const handleMouseUp = async () => {
+-      // Add arrowhead for arrow tool
+-      if (drawingTool === 'arrow' && activeShape) {
+-        const mod = await import('fabric')
+-        if (activeShape instanceof mod.Line) {
+-          const x1 = activeShape.x1 ?? 0
+-          const y1 = activeShape.y1 ?? 0
+-          const x2 = activeShape.x2 ?? 0
+-          const y2 = activeShape.y2 ?? 0
+-          const angle = Math.atan2(y2 - y1, x2 - x1)
+-          const headLen = 12
+-
+-          const head = new mod.Polygon(
+-            [
+-              { x: x2, y: y2 },
+-              {
+-                x: x2 - headLen * Math.cos(angle - Math.PI / 6),
+-                y: y2 - headLen * Math.sin(angle - Math.PI / 6),
+-              },
+-              {
+-                x: x2 - headLen * Math.cos(angle + Math.PI / 6),
+-                y: y2 - headLen * Math.sin(angle + Math.PI / 6),
+-              },
+-            ],
+-            {
+-              fill: drawingColor,
+-              selectable: false,
+-              evented: false,
+-              hasControls: false,
+-              hasBorders: false,
+-            },
+-          )
+-          canvas.add(head)
+-        }
+-      }
+-
+-      drawing = false
+-      activeShape = null
+-    }
+-
+-    const disposeDown = canvas.on('mouse:down', handleMouseDown)
+-    const disposeMove = canvas.on('mouse:move', handleMouseMove)
+-    const disposeUp = canvas.on('mouse:up', handleMouseUp)
+-
+-    return () => {
+-      disposeDown()
+-      disposeMove()
+-      disposeUp()
+-    }
+-  }, [isDrawingMode, drawingTool, drawingColor, canvasReady])
+-
+-  // ─── Methods ─────────────────────────────────────────────────────────────────
+-
+   const resize = useCallback((width: number, height: number) => {
+     if (sharedFabric) {
++      const { width: w, height: h } = sharedFabric
++      if (w === width && h === height) return
++      const shapes = sharedFabric.getObjects()
++      if (shapes.length > 0 && w && h && width && height) {
++        sharedFabric.discardActiveObject()
++        stretch(shapes, width / w, height / h)
++      }
+       sharedFabric.setDimensions({ width, height })
+       sharedFabric.renderAll()
+     } else {
+@@ -299,26 +408,8 @@ export function useDrawing(): UseDrawingReturn {
+     }
+   }, [])
+ 
+-  const clear = useCallback(() => {
+-    if (!sharedFabric) return
+-    sharedFabric.clear()
+-    sharedHistory = [JSON.stringify(sharedFabric.toJSON())]
+-  }, [])
+-
+-  const undo = useCallback(() => {
+-    if (!sharedFabric) return
+-    if (sharedHistory.length <= 1) return
+-    sharedHistory.pop()
+-    const previous = sharedHistory[sharedHistory.length - 1]
+-    sharedIsLoading = true
+-    sharedFabric.loadFromJSON(JSON.parse(previous) as Record<string, unknown>).then(() => {
+-      sharedFabric?.renderAll()
+-      sharedIsLoading = false
+-    })
+-  }, [])
+-
+   const getJSON = useCallback((): Record<string, unknown> => {
+-    if (!sharedFabric) return {}
++    if (!sharedFabric || !fabricModule) return {}
+     const json = sharedFabric.toJSON() as Record<string, unknown>
+     // Store canvas dimensions so the overlay can scale coordinates
+     // when the container size differs from when the annotation was drawn.
+@@ -328,17 +419,17 @@ export function useDrawing(): UseDrawingReturn {
+     // the letterboxed container, so the overlay never has to guess. Data without
+     // it predates the frame fix and is replayed against the container.
+     json._frameSpace = 'media'
++    json._shapes = sceneShapes(fabricModule, sharedFabric.getObjects())
+     return json
+   }, [])
+ 
+   const loadJSON = useCallback((json: Record<string, unknown>) => {
+-    if (!sharedFabric) return
+-    sharedIsLoading = true
+-    sharedFabric.loadFromJSON(json).then(() => {
+-      sharedFabric?.renderAll()
+-      sharedIsLoading = false
++    void restore({
++      json,
++      w: (json._canvasWidth as number) || sharedFabric?.width || 1,
++      h: (json._canvasHeight as number) || sharedFabric?.height || 1,
+     })
+   }, [])
+ 
+-  return { canvasRef, resize, clear, undo, getJSON, loadJSON }
++  return { canvasRef, resize, clear, remove, undo, redo, recolour, getJSON, loadJSON }
+ }
 diff --git a/apps/web/hooks/use-shuttle.ts b/apps/web/hooks/use-shuttle.ts
 index 4740bf6..600acda 100644
 --- a/apps/web/hooks/use-shuttle.ts
@@ -1813,6 +2613,102 @@ index c5bf20f..1d26c0b 100644
      setCurrentTime(clamped)
      if (!detached) setPlayheadTime(clamped)
    }, [setPlayheadTime, detached])
+diff --git a/apps/web/lib/__tests__/drawing-shapes.test.ts b/apps/web/lib/__tests__/drawing-shapes.test.ts
+new file mode 100644
+index 0000000..b134272
+--- /dev/null
++++ b/apps/web/lib/__tests__/drawing-shapes.test.ts
+@@ -0,0 +1,90 @@
++import { describe, expect, it } from 'vitest'
++import * as f from 'fabric'
++import { dress, endsOf, makeLine, sceneShapes, setEnds, snap45, stretch, type ShapeKind } from '../drawing-shapes'
++
++const close = (p: { x: number; y: number }, x: number, y: number) => {
++  expect(p.x).toBeCloseTo(x, 3)
++  expect(p.y).toBeCloseTo(y, 3)
++}
++
++function box(left: number, top: number, width: number, height: number, extra = {}) {
++  const r = new f.Rect({ left, top, width, height, originX: 'left', originY: 'top', stroke: '#34C759', strokeWidth: 0, ...extra })
++  ;(r as unknown as { kind: ShapeKind }).kind = 'box'
++  return r
++}
++
++describe('lines and arrows', () => {
++  it('keeps both ends where they were drawn, head or not', () => {
++    for (const kind of ['line', 'arrow'] as const) {
++      const [a, b] = endsOf(f, makeLine(f, kind, { x: 100, y: 40 }, { x: 20, y: 90 }, 'red'))
++      close(a, 100, 40)
++      close(b, 20, 90)
++    }
++  })
++
++  it('follows a move and a turn', () => {
++    const o = makeLine(f, 'line', { x: 0, y: 50 }, { x: 100, y: 50 }, 'red')
++    o.set({ left: o.left + 10, angle: 90 })
++    const [a, b] = endsOf(f, o)
++    close(a, 60, 0)
++    close(b, 60, 100)
++  })
++
++  it('moves one end and leaves the other, also after a turn', () => {
++    const o = makeLine(f, 'arrow', { x: 0, y: 50 }, { x: 100, y: 50 }, 'red')
++    o.rotate(30)
++    const [a] = endsOf(f, o)
++    setEnds(o, a, { x: 200, y: 200 })
++    const [a2, b2] = endsOf(f, o)
++    close(a2, a.x, a.y)
++    close(b2, 200, 200)
++    expect(o.angle).toBe(0)
++  })
++
++  it('snaps to 45 degrees at the same length', () => {
++    close(snap45({ x: 0, y: 0 }, { x: 100, y: 5 }), Math.hypot(100, 5), 0)
++  })
++})
++
++describe('shapes for readers without Fabric', () => {
++  it('gives the corners of a turned and stretched rectangle', () => {
++    const r = box(0, 0, 100, 40, { scaleX: 2 })
++    r.rotate(90)
++    const [s] = sceneShapes(f, [r])
++    expect(s.kind).toBe('box')
++    expect(s.colour).toBe('#34C759')
++    const xs = s.pts.map((p) => p[0])
++    const ys = s.pts.map((p) => p[1])
++    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(40, 0)
++    expect(Math.max(...ys) - Math.min(...ys)).toBeCloseTo(200, 0)
++  })
++
++  it('keeps shapes on the same spot when the canvas shrinks', () => {
++    const o = makeLine(f, 'line', { x: 100, y: 40 }, { x: 20, y: 90 }, 'red')
++    o.rotate(20)
++    const before = endsOf(f, o)
++    stretch([o], 0.5, 0.5)
++    endsOf(f, o).forEach((p, i) => close(p, before[i].x / 2, before[i].y / 2))
++  })
++
++  it('moves a pencil stroke with its layer', () => {
++    const p = new f.Path('M 10 10 Q 20 10 30 10 L 50 30', { stroke: '#FF3B30', fill: null })
++    ;(p as unknown as { kind: ShapeKind }).kind = 'pen'
++    p.set({ left: p.left + 5 })
++    const [s] = sceneShapes(f, [p])
++    expect(s.pts[0]).toEqual([15, 10])
++    expect(s.pts[s.pts.length - 1]).toEqual([55, 30])
++  })
++})
++
++describe('saved and loaded again', () => {
++  it('is the same shape, with its handles', async () => {
++    f.FabricObject.customProperties = ['kind']
++    const o = makeLine(f, 'arrow', { x: 10, y: 20 }, { x: 80, y: 60 }, '#AF52DE')
++    o.rotate(25)
++    const [back] = await f.util.enlivenObjects<f.FabricObject>([JSON.parse(JSON.stringify(o.toObject()))])
++    dress(f, back)
++    expect(sceneShapes(f, [back])).toEqual(sceneShapes(f, [o]))
++    expect(Object.keys(back.controls)).toEqual(['start', 'end', 'turn'])
++  })
++})
 diff --git a/apps/web/lib/__tests__/review-range.test.ts b/apps/web/lib/__tests__/review-range.test.ts
 new file mode 100644
 index 0000000..48d943c
@@ -1920,6 +2816,208 @@ index 0000000..8f7110e
 +    }
 +  }
 +  return failed
++}
+diff --git a/apps/web/lib/drawing-shapes.ts b/apps/web/lib/drawing-shapes.ts
+new file mode 100644
+index 0000000..4dab228
+--- /dev/null
++++ b/apps/web/lib/drawing-shapes.ts
+@@ -0,0 +1,196 @@
++import type * as Fabric from 'fabric'
++
++/**
++ * Drawing shapes as layers: every pencil stroke, line, arrow and rectangle is ONE
++ * Fabric object that can be moved, rotated and reshaped after it is drawn.
++ * Lines and arrows are paths, so any viewer that knows plain Fabric shows them.
++ */
++
++export type ShapeKind = 'pen' | 'line' | 'arrow' | 'box'
++export type Pt = { x: number; y: number }
++/** A finished shape in canvas coordinates, all transforms applied. */
++export type SceneShape = { kind: ShapeKind; colour: string; pts: [number, number][] }
++
++type FabricModule = typeof Fabric
++type Layer = Fabric.FabricObject & { kind?: ShapeKind }
++
++const HEAD = 12
++const ROTATE_GAP = 26
++const HANDLE_BLUE = '#2f80ed'
++
++export const kindOf = (o: Fabric.FabricObject) => (o as Layer).kind
++
++/** Shift: the nearest multiple of 45 degrees, same length. */
++export function snap45(from: Pt, to: Pt): Pt {
++  const len = Math.hypot(to.x - from.x, to.y - from.y)
++  const angle = Math.round(Math.atan2(to.y - from.y, to.x - from.x) / (Math.PI / 4)) * (Math.PI / 4)
++  return { x: from.x + len * Math.cos(angle), y: from.y + len * Math.sin(angle) }
++}
++
++export function linePath(kind: 'line' | 'arrow', a: Pt, b: Pt) {
++  const path: [string, ...number[]][] = [['M', a.x, a.y], ['L', b.x, b.y]]
++  if (kind === 'arrow') {
++    const angle = Math.atan2(b.y - a.y, b.x - a.x)
++    const side = (k: number) => [b.x - HEAD * Math.cos(angle + k), b.y - HEAD * Math.sin(angle + k)]
++    path.push(['M', b.x, b.y], ['L', ...side(-Math.PI / 6)], ['L', ...side(Math.PI / 6)], ['Z'])
++  }
++  return path as Fabric.TSimplePathData
++}
++
++export function makeLine(f: FabricModule, kind: 'line' | 'arrow', a: Pt, b: Pt, colour: string) {
++  const o = new f.Path(linePath(kind, a, b), {
++    stroke: colour,
++    fill: kind === 'arrow' ? colour : null,
++    strokeWidth: 2,
++    strokeLineCap: 'round',
++    strokeLineJoin: 'round',
++  }) as Fabric.Path & Layer
++  o.kind = kind
++  return o
++}
++
++/** A path's own point on the canvas, after every move, turn and stretch. */
++function toScene(f: FabricModule, o: Fabric.Path, x: number, y: number): Pt {
++  return new f.Point(x - o.pathOffset.x, y - o.pathOffset.y).transform(o.calcTransformMatrix())
++}
++
++export function endsOf(f: FabricModule, o: Fabric.Path): [Pt, Pt] {
++  const [m, l] = o.path as unknown as [string, number, number][]
++  return [toScene(f, o, m[1], m[2]), toScene(f, o, l[1], l[2])]
++}
++
++/** Redraw a line or arrow between two points; the head keeps its size. */
++export function setEnds(o: Fabric.Path, a: Pt, b: Pt) {
++  o.set({ angle: 0, scaleX: 1, scaleY: 1, skewX: 0, skewY: 0, flipX: false, flipY: false })
++  o._setPath(linePath(kindOf(o) as 'line' | 'arrow', a, b), true)
++  o.set('dirty', true)
++  o.setCoords()
++}
++
++/** Dragging turns the shape; Shift goes in steps of 15 degrees. */
++function rotateHandler(f: FabricModule): Fabric.Control['actionHandler'] {
++  return (e, transform, x, y) => {
++    transform.target.snapAngle = e.shiftKey ? 15 : undefined
++    return f.controlsUtils.rotationWithSnapping(e, transform, x, y)
++  }
++}
++
++const inside = (o: Pick<Fabric.FabricObject, 'canvas'>, p: Pt) =>
++  !o.canvas || (p.x > 6 && p.y > 6 && p.x < o.canvas.width - 6 && p.y < o.canvas.height - 6)
++
++function boxControls(f: FabricModule): Record<string, Fabric.Control> {
++  const controls: Record<string, Fabric.Control> = f.controlsUtils.createObjectDefaultControls()
++  const rotate = { actionHandler: rotateHandler(f), actionName: 'rotate', cursorStyle: 'grab', cursorStyleHandler: () => 'grab' }
++  controls.mtr = new f.Control({
++    ...rotate,
++    x: 0,
++    y: -0.5,
++    render: f.controlsUtils.renderCircleControl,
++    // Above the shape, or where there is still picture: a handle outside the canvas cannot be reached.
++    positionHandler: (dim, matrix, o) => {
++      const spots = [[-0.5, -ROTATE_GAP], [0.5, ROTATE_GAP], [-0.5, ROTATE_GAP]]
++        .map(([y, off]) => new f.Point(0, y * dim.y + off).transform(matrix))
++      return spots.find((p) => inside(o, p)) ?? spots[2]
++    },
++  })
++  // As in Photoshop: just outside a corner the pointer turns the shape.
++  for (const [name, x, y] of [['tl', -0.5, -0.5], ['tr', 0.5, -0.5], ['br', 0.5, 0.5], ['bl', -0.5, 0.5]] as const) {
++    controls[`turn_${name}`] = new f.Control({
++      ...rotate, x, y, offsetX: x * 36, offsetY: y * 36, sizeX: 22, sizeY: 22, touchSizeX: 22, touchSizeY: 22, render: () => {},
++    })
++  }
++  return controls
++}
++
++function lineControls(f: FabricModule): Record<string, Fabric.Control> {
++  const end = (i: 0 | 1) =>
++    new f.Control({
++      actionName: 'reshape',
++      cursorStyle: 'crosshair',
++      cursorStyleHandler: () => 'crosshair',
++      render: f.controlsUtils.renderCircleControl,
++      positionHandler: (_dim, _matrix, o) => new f.Point(endsOf(f, o as unknown as Fabric.Path)[i]),
++      actionHandler: (e, { target }, x, y) => {
++        const line = target as Fabric.Path
++        const ends = endsOf(f, line)
++        const fixed = ends[1 - i]
++        ends[i] = e.shiftKey ? snap45(fixed, { x, y }) : { x, y }
++        setEnds(line, ends[0], ends[1])
++        return true
++      },
++    })
++  return {
++    start: end(0),
++    end: end(1),
++    turn: new f.Control({
++      actionName: 'rotate',
++      actionHandler: rotateHandler(f),
++      cursorStyle: 'grab',
++      cursorStyleHandler: () => 'grab',
++      render: f.controlsUtils.renderCircleControl,
++      positionHandler: (_dim, _matrix, o) => {
++        const [a, b] = endsOf(f, o as unknown as Fabric.Path)
++        const len = Math.hypot(b.x - a.x, b.y - a.y) || 1
++        const at = (gap: number) =>
++          new f.Point((a.x + b.x) / 2 + ((b.y - a.y) / len) * gap, (a.y + b.y) / 2 - ((b.x - a.x) / len) * gap)
++        return inside(o, at(ROTATE_GAP)) ? at(ROTATE_GAP) : at(-ROTATE_GAP)
++      },
++    }),
++  }
++}
++
++/** Handles and hit area. Also for shapes that come back from undo, which carry only their data. */
++export function dress(f: FabricModule, o: Fabric.FabricObject) {
++  const kind = kindOf(o)
++  const isLine = kind === 'line' || kind === 'arrow'
++  o.set({
++    strokeUniform: true, // resizing changes the shape, not the thickness of its line
++    perPixelTargetFind: true, // only the drawn line is grabbed, so what is inside a rectangle stays reachable
++    padding: kind ? 6 : 0,
++    hasBorders: !isLine,
++    borderColor: HANDLE_BLUE,
++    cornerColor: '#ffffff',
++    cornerStrokeColor: HANDLE_BLUE,
++    transparentCorners: false,
++    cornerSize: 10,
++    touchCornerSize: 30,
++  })
++  o.controls = isLine ? lineControls(f) : boxControls(f)
++  o.setCoords()
++}
++
++/** Keep shapes on the same spot of the picture when the canvas changes size. */
++export function stretch(objects: Fabric.FabricObject[], x: number, y: number) {
++  for (const o of objects) {
++    o.set({ left: o.left * x, top: o.top * y, scaleX: o.scaleX * x, scaleY: o.scaleY * y })
++    o.setCoords()
++  }
++}
++
++const round = (p: Pt): [number, number] => [Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10]
++
++/** What is on the canvas, bottom layer first, for readers that do not run Fabric. */
++export function sceneShapes(f: FabricModule, objects: Fabric.FabricObject[]): SceneShape[] {
++  return objects.flatMap((o): SceneShape[] => {
++    const kind = kindOf(o)
++    const colour = String(o.stroke ?? '')
++    if (kind === 'box') {
++      const m = o.calcTransformMatrix()
++      const [w, h] = [o.width / 2, o.height / 2]
++      const pts = [[-w, -h], [w, -h], [w, h], [-w, h]].map(([x, y]) => round(new f.Point(x, y).transform(m)))
++      return [{ kind, colour, pts }]
++    }
++    if (kind === 'line' || kind === 'arrow') return [{ kind, colour, pts: endsOf(f, o as Fabric.Path).map(round) }]
++    if (kind !== 'pen') return []
++    const pen = o as Fabric.Path
++    const pts: Pt[] = []
++    let last: Pt = { x: 0, y: 0 }
++    for (const [op, ...a] of pen.path as unknown as [string, ...number[]][]) {
++      if (op === 'Q') pts.push({ x: (last.x + 2 * a[0] + a[2]) / 4, y: (last.y + 2 * a[1] + a[3]) / 4 })
++      if (a.length < 2) continue
++      last = { x: a[a.length - 2], y: a[a.length - 1] }
++      pts.push(last)
++    }
++    return [{ kind, colour, pts: pts.map((p) => round(toScene(f, pen, p.x, p.y))) }]
++  })
 +}
 diff --git a/apps/web/lib/review-range.ts b/apps/web/lib/review-range.ts
 new file mode 100644
@@ -2129,16 +3227,19 @@ index 0000000..d42cd28
 +  video.currentTime = time + delay(video)
 +}
 diff --git a/apps/web/stores/review-store.ts b/apps/web/stores/review-store.ts
-index bd7fbad..1938a5a 100644
+index bd7fbad..bc4dfdd 100644
 --- a/apps/web/stores/review-store.ts
 +++ b/apps/web/stores/review-store.ts
-@@ -1,5 +1,6 @@
+@@ -1,7 +1,8 @@
  import { create } from 'zustand'
  import type { Asset, AssetVersion } from '@/types'
 +import { EMPTY_RANGE, type MarkedRange } from '@/lib/review-range'
  
- type DrawingTool = 'pen' | 'rectangle' | 'arrow' | 'line'
+-type DrawingTool = 'pen' | 'rectangle' | 'arrow' | 'line'
++type DrawingTool = 'select' | 'pen' | 'rectangle' | 'arrow' | 'line'
  export type TimeFormat = 'standard' | 'timecode' | 'frames'
+ 
+ interface ReviewState {
 @@ -9,6 +10,12 @@ interface ReviewState {
    currentVersion: AssetVersion | null
    playheadTime: number
@@ -2152,7 +3253,14 @@ index bd7fbad..1938a5a 100644
    focusedCommentId: string | null
    pendingAnnotation: Record<string, unknown> | null
    activeAnnotation: Record<string, unknown> | null
-@@ -21,6 +28,11 @@ interface ReviewState {
+@@ -17,10 +24,18 @@ interface ReviewState {
+   drawingTool: DrawingTool
+   drawingColor: string
+   brushSize: number
++  /** How many shapes of the drawing are selected. */
++  drawingSelected: number
++  setDrawingSelected: (count: number) => void
+   setCurrentAsset: (asset: Asset) => void
    setCurrentVersion: (version: AssetVersion) => void
    setPlayheadTime: (time: number) => void
    seekTo: (time: number, pause?: boolean) => void
@@ -2164,7 +3272,7 @@ index bd7fbad..1938a5a 100644
    setFocusedCommentId: (id: string | null) => void
    setPendingAnnotation: (data: Record<string, unknown> | null) => void
    setActiveAnnotation: (data: Record<string, unknown> | null) => void
-@@ -38,6 +50,9 @@ const initialState = {
+@@ -38,6 +53,9 @@ const initialState = {
    currentVersion: null,
    playheadTime: 0,
    seekTarget: null,
@@ -2174,7 +3282,24 @@ index bd7fbad..1938a5a 100644
    focusedCommentId: null,
    pendingAnnotation: null,
    activeAnnotation: null,
-@@ -58,7 +73,7 @@ export const useReviewStore = create<ReviewState>()((set) => ({
+@@ -46,11 +64,16 @@ const initialState = {
+   drawingTool: 'pen' as DrawingTool,
+   drawingColor: '#FF3B30',
+   brushSize: 4,
++  drawingSelected: 0,
+ }
+ 
+ export const useReviewStore = create<ReviewState>()((set) => ({
+   ...initialState,
+ 
++  setDrawingSelected: (count: number) => {
++    set({ drawingSelected: count })
++  },
++
+   setCurrentAsset: (asset: Asset) => {
+     set({ currentAsset: asset, playheadTime: 0, seekTarget: null })
+   },
+@@ -58,7 +81,7 @@ export const useReviewStore = create<ReviewState>()((set) => ({
    setCurrentVersion: (version: AssetVersion) => {
      set((state) =>
        state.currentVersion != null && state.currentVersion.id !== version.id
@@ -2183,7 +3308,7 @@ index bd7fbad..1938a5a 100644
          : { currentVersion: version },
      )
    },
-@@ -68,7 +83,27 @@ export const useReviewStore = create<ReviewState>()((set) => ({
+@@ -68,7 +91,27 @@ export const useReviewStore = create<ReviewState>()((set) => ({
    },
  
    seekTo: (time: number, pause?: boolean) => {

@@ -83,7 +83,7 @@ services:
   web:
     environment:
       TZ: Etc/UTC
-    image: freeframe-web:1.24.1-claude2   # patched (../build-web.sh); rollback: 1.24.1-claude + helper image :before-1218
+    image: freeframe-web:1.24.1-claude3   # patched (../build-web.sh); rollback: an older image tag
     mem_limit: 256m
   claude-review:
     build:

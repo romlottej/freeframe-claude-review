@@ -28,6 +28,21 @@ What I added is the loop: notes made in the player are packed up for a coding AI
 
 The patch also adds interval notes (`I` / `O`), frame stepping, safe zones for Reels, TikTok and Shorts, full-resolution stills, a download button and pictures on notes.
 
+### Drawing in layers
+
+Every pencil stroke, line, arrow and rectangle stays an object after you draw it. Pick Select (`V`) and click one to move it, turn it (the round handle, or just outside a corner) or reshape it. Lines and arrows have a handle on each end. A colour button recolours the selected shape.
+
+| Key | Does |
+| --- | --- |
+| `V` `B` `L` `A` `R` | Select, pencil, line, arrow, rectangle |
+| `Shift` | Straight lines in steps of 45°, squares, turning in steps of 15°, corners that keep the proportions |
+| `Del` | Delete the selected shapes |
+| `Ctrl+Z`, `Ctrl+Shift+Z` | Undo, redo |
+| Arrow keys | Move by 1 px, with `Shift` by 10 |
+| `Ctrl+[`, `Ctrl+]` | One layer down, one layer up |
+
+The AI gets the shapes as they ended up, with their colours: "green box turned 45°", "red arrow (616,158)→(873,158)". The handles behave like the ones in [PhotoCraft](https://github.com/storytold/photocraft); the code is new and runs on FreeFrame's own Fabric.js.
+
 ## Choosing the AI
 
 The package is plain files (text, PNG, JSON), so any coding AI that can read pictures and run commands can work on it. Set two variables:
