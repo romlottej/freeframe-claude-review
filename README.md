@@ -13,7 +13,7 @@ What I added is the loop: notes made in the player are packed up for a coding AI
 1. A render is uploaded with `ffpush`, together with the command that made it.
 2. In the player you mark a frame or an interval, draw on it, write a note, and paste a reference picture if words are not enough.
 3. **Fix now** or **Save for later** sends the open notes to a small helper service.
-4. The helper builds a package: `notes.md`, the exact frames with your drawing burned in, and the reference pictures.
+4. The helper builds a package: `notes.md`, the exact frames with your drawing burned in, and the reference pictures. Drawings keep their colour, and `notes.md` names it, so "move the green box" works.
 5. Fix now starts the AI without a person watching. It changes the source, renders, uploads version N+1 and writes down what it did and what it could not do.
 
 ## What is in here

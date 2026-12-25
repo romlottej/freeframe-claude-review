@@ -6,12 +6,34 @@ Polygon points and Path commands are already absolute; Line points are relative 
 """
 from __future__ import annotations
 
+import colorsys
 import math
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageColor, ImageDraw
 
-YELLOW, BLACK = (255, 212, 0), (0, 0, 0)
+YELLOW, BLACK, WHITE = (255, 212, 0), (0, 0, 0), (255, 255, 255)
+HUES = ((15, "red"), (45, "orange"), (70, "yellow"), (165, "green"), (200, "cyan"), (255, "blue"), (290, "purple"), (345, "pink"))
 WIDTH = 6
+
+
+def _rgb(value) -> tuple[int, int, int] | None:
+    try:
+        return ImageColor.getrgb(value)[:3]
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def colour_name(value) -> str:
+    """A plain word for a CSS colour, "" when it cannot be read."""
+    rgb = _rgb(value)
+    if rgb is None:
+        return ""
+    h, s, v = colorsys.rgb_to_hsv(*(c / 255 for c in rgb))
+    if v < 0.2:
+        return "black"
+    if s < 0.15:
+        return "white" if v > 0.85 else "grey"
+    return next((name for end, name in HUES if h * 360 < end), "red")
 
 
 def _origin_center(o: dict) -> tuple[float, float]:
@@ -45,24 +67,24 @@ def _path_points(path: list) -> list[tuple[float, float]]:
 
 
 def shapes(data: dict, w: int, h: int) -> list[dict]:
-    """Normalised shapes in video pixels: {"kind": box|line|arrow|pen, "pts": [(x,y),...]}."""
+    """Normalised shapes in video pixels: {"kind": box|line|arrow|pen, "colour": as saved, "pts": [(x,y),...]}."""
     sx = w / (data.get("_canvasWidth") or w)
     sy = h / (data.get("_canvasHeight") or h)
     S = lambda p: (p[0] * sx, p[1] * sy)  # noqa: E731
     out, objs = [], data.get("objects", [])
     for i, o in enumerate(objs):
-        t = o.get("type", "").lower()
+        t, colour = o.get("type", "").lower(), o.get("stroke")
         if t == "rect":
             cx, cy = _origin_center(o)
             hw, hh = o["width"] * o.get("scaleX", 1) / 2, o["height"] * o.get("scaleY", 1) / 2
-            out.append({"kind": "box", "pts": [S((cx - hw, cy - hh)), S((cx + hw, cy + hh))]})
+            out.append({"kind": "box", "colour": colour, "pts": [S((cx - hw, cy - hh)), S((cx + hw, cy + hh))]})
         elif t == "line":
             cx, cy = _origin_center(o)
             a, b = S((cx + o["x1"], cy + o["y1"])), S((cx + o["x2"], cy + o["y2"]))
             nxt = objs[i + 1].get("type", "").lower() if i + 1 < len(objs) else ""
-            out.append({"kind": "arrow" if nxt == "polygon" else "line", "pts": [a, b]})
+            out.append({"kind": "arrow" if nxt == "polygon" else "line", "colour": colour, "pts": [a, b]})
         elif t == "path":
-            out.append({"kind": "pen", "pts": [S(p) for p in _path_points(o.get("path", []))]})
+            out.append({"kind": "pen", "colour": colour, "pts": [S(p) for p in _path_points(o.get("path", []))]})
         # polygons are arrow heads: drawn by the arrow itself
     return out
 
@@ -72,7 +94,9 @@ def draw_shapes(img: Image.Image, data: dict) -> Image.Image:
     d = ImageDraw.Draw(img)
     for s in shapes(data, *img.size):
         p = [tuple(map(round, q)) for q in s["pts"]]
-        for colour, width in ((BLACK, WIDTH + 4), (YELLOW, WIDTH)):
+        own = _rgb(s["colour"]) or YELLOW
+        edge = BLACK if max(own) > 90 else WHITE  # keeps a dark drawing visible on a dark picture
+        for colour, width in ((edge, WIDTH + 4), (own, WIDTH)):
             if s["kind"] == "box":
                 d.rectangle([p[0], p[1]], outline=colour, width=width)
             elif len(p) > 1:
@@ -89,11 +113,12 @@ def shape_summary(data: dict, w: int, h: int) -> str:
     parts = []
     for s in shapes(data, w, h):
         p = [tuple(map(round, q)) for q in s["pts"]]
+        name = f"{colour_name(s['colour'])} ".lstrip()
         if s["kind"] == "box":
-            parts.append(f"box ({p[0][0]},{p[0][1]})-({p[1][0]},{p[1][1]})")
+            parts.append(f"{name}box ({p[0][0]},{p[0][1]})-({p[1][0]},{p[1][1]})")
         elif s["kind"] in ("arrow", "line"):
-            parts.append(f"{s['kind']} ({p[0][0]},{p[0][1]})→({p[1][0]},{p[1][1]})")
+            parts.append(f"{name}{s['kind']} ({p[0][0]},{p[0][1]})→({p[1][0]},{p[1][1]})")
         elif p:
             xs, ys = [q[0] for q in p], [q[1] for q in p]
-            parts.append(f"pen stroke around ({min(xs)},{min(ys)})-({max(xs)},{max(ys)})")
+            parts.append(f"{name}pen stroke around ({min(xs)},{min(ys)})-({max(xs)},{max(ys)})")
     return "; ".join(parts)

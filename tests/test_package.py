@@ -5,7 +5,9 @@ from pathlib import Path
 
 from PIL import Image
 
-from draw import draw_shapes, shape_summary
+import pytest
+
+from draw import colour_name, draw_shapes, shape_summary
 from package import select_notes, build_package, timecode
 
 FIX = Path(__file__).parent / "fixtures"
@@ -39,7 +41,7 @@ def test_scale_portrait_letterbox():
     img = draw_shapes(Image.new("RGB", (1080, 1920), "white"), DRAW)
     # arrow tip drawn at (180,320) on a 360x640 picture box -> (540,960) on the real frame
     r, g, b = img.getpixel((540, 958))
-    assert r > 200 and g > 180 and b < 80, (r, g, b)
+    assert (r, g, b) == (255, 0, 0)
     # rectangle top-left corner (40,50) -> (120,150)
     assert img.getpixel((121, 151))[2] < 80
     # untouched area stays white
@@ -48,9 +50,37 @@ def test_scale_portrait_letterbox():
 
 def test_shape_summary_in_video_pixels():
     s = shape_summary(DRAW, 1080, 1920)
-    assert "box (120,150)-(420,390)" in s
-    assert "arrow (900,300)→(540,960)" in s
-    assert "pen stroke" in s
+    assert "red box (120,150)-(420,390)" in s
+    assert "red arrow (900,300)→(540,960)" in s
+    assert "red pen stroke" in s
+
+
+@pytest.mark.parametrize("value,name", [
+    ("#FF3B30", "red"), ("#FF9500", "orange"), ("#34C759", "green"), ("#AF52DE", "purple"),  # FreeFrame's picker
+    ("#ffcc00", "yellow"), ("#007aff", "blue"), ("#fff", "white"), ("#000000", "black"), ("rgb(128,128,128)", "grey")])
+def test_colour_names(value, name):
+    assert colour_name(value) == name
+
+
+def _box(left, stroke):
+    return {"type": "Rect", "left": left, "top": 50, "width": 40, "height": 40, "originX": "left", "originY": "top",
+            "stroke": stroke, "fill": "transparent"}
+
+
+def test_each_shape_keeps_its_own_colour():
+    data = {"_canvasWidth": 300, "_canvasHeight": 200, "objects": [_box(20, "#34C759"), _box(100, "#AF52DE")]}
+    img = draw_shapes(Image.new("RGB", (300, 200), "white"), data)
+    assert img.getpixel((40, 50)) == (0x34, 0xC7, 0x59)
+    assert img.getpixel((120, 50)) == (0xAF, 0x52, 0xDE)
+    s = shape_summary(data, 300, 200)
+    assert "green box (20,50)" in s and "purple box (100,50)" in s
+
+
+@pytest.mark.parametrize("bad", [None, "", "no-such-colour", 7])
+def test_unreadable_colour_is_drawn_yellow_and_not_named(bad):
+    data = {"_canvasWidth": 300, "_canvasHeight": 200, "objects": [_box(20, bad)]}
+    assert draw_shapes(Image.new("RGB", (300, 200), "white"), data).getpixel((40, 50)) == (255, 212, 0)
+    assert shape_summary(data, 300, 200).startswith("box ")
 
 
 def test_timecode_format():
