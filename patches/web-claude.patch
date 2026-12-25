@@ -401,6 +401,32 @@ index d3a4d85..8050db0 100644
 +    expect(onSubmit.mock.calls[0][7]).toEqual([png])
 +  })
 +})
+diff --git a/apps/web/components/review/__tests__/draw-chooser.test.tsx b/apps/web/components/review/__tests__/draw-chooser.test.tsx
+new file mode 100644
+index 0000000..71f982d
+--- /dev/null
++++ b/apps/web/components/review/__tests__/draw-chooser.test.tsx
+@@ -0,0 +1,20 @@
++import { afterEach, expect, it, vi } from 'vitest'
++import { cleanup, render, screen } from '@testing-library/react'
++import { CommentInput } from '../comment-input'
++import { useReviewStore } from '@/stores/review-store'
++
++vi.mock('../review-provider', () => ({ useReview: () => ({ pauseVideo: vi.fn() }) }))
++
++afterEach(() => {
++  cleanup()
++  useReviewStore.getState().reset()
++})
++
++it('shows the chosen colour and tool on their buttons, and a button for every action', () => {
++  useReviewStore.setState({ isDrawingMode: true, drawingTool: 'arrow', drawingColor: '#34C759' })
++  render(<CommentInput assetId="a" projectId="p" assetType="video" onSubmit={vi.fn()} />)
++  for (const name of ['Colour: Green', 'Tool: Arrow', 'Undo', 'Redo', 'Delete all shapes']) {
++    expect(screen.getByRole('button', { name })).toBeTruthy()
++  }
++  expect(screen.getByRole('button', { name: 'One layer up' })).toHaveProperty('disabled', true)
++})
 diff --git a/apps/web/components/review/__tests__/video-player-key-handler.test.tsx b/apps/web/components/review/__tests__/video-player-key-handler.test.tsx
 index b86f7b0..66f790c 100644
 --- a/apps/web/components/review/__tests__/video-player-key-handler.test.tsx
@@ -606,10 +632,18 @@ index 0000000..1c1a1ee
 +  );
 +}
 diff --git a/apps/web/components/review/comment-input.tsx b/apps/web/components/review/comment-input.tsx
-index cf1b475..b40f456 100644
+index cf1b475..ffc6fb2 100644
 --- a/apps/web/components/review/comment-input.tsx
 +++ b/apps/web/components/review/comment-input.tsx
-@@ -11,13 +11,15 @@ import {
+@@ -1,6 +1,7 @@
+ "use client";
+ 
+ import * as React from "react";
++import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+ import {
+   Pencil,
+   Paperclip,
+@@ -11,13 +12,18 @@ import {
    Clock,
    ChevronLeft,
    ChevronDown,
@@ -618,7 +652,11 @@ index cf1b475..b40f456 100644
 +  MoveUpRight,
    Square,
    Minus,
-   RotateCcw,
+-  RotateCcw,
++  Undo2,
++  Redo2,
++  BringToFront,
++  SendToBack,
    Trash2,
    Globe,
    Lock,
@@ -626,7 +664,7 @@ index cf1b475..b40f456 100644
  } from "lucide-react";
  import { cn, formatTime, formatTimecode, formatFrames } from "@/lib/utils";
  import { useReviewStore } from "@/stores/review-store";
-@@ -25,6 +27,8 @@ import { useReview } from "./review-provider";
+@@ -25,6 +31,8 @@ import { useReview } from "./review-provider";
  import { useDrawing } from "@/hooks/use-drawing";
  import { api } from "@/lib/api";
  import { resolveSubmitTimecode } from "@/lib/resolve-submit-timecode";
@@ -635,7 +673,7 @@ index cf1b475..b40f456 100644
  import type { User } from "@/types";
  
  // ─── Types ────────────────────────────────────────────────────────────────────
-@@ -43,7 +47,10 @@ interface CommentInputProps {
+@@ -43,7 +51,10 @@ interface CommentInputProps {
      parentId?: string,
      visibility?: string,
      mentionUserIds?: string[],
@@ -646,7 +684,7 @@ index cf1b475..b40f456 100644
    onCancelReply?: () => void;
    onPauseVideo?: () => void;
    /** Compare mode: pane-local playhead seconds; replaces the global store playheadTime. */
-@@ -89,24 +96,25 @@ const EMOJIS = [
+@@ -89,26 +100,85 @@ const EMOJIS = [
    "👏",
  ];
  
@@ -656,17 +694,19 @@ index cf1b475..b40f456 100644
  const DRAW_TOOLS: {
    id: DrawingTool;
    icon: React.ElementType;
-   label: string;
+-  label: string;
++  name: string;
++  hint: string;
  }[] = [
 -  { id: "pen", icon: Pencil, label: "Pencil" },
 -  { id: "arrow", icon: MousePointer, label: "Arrow" },
 -  { id: "line", icon: Minus, label: "Line" },
 -  { id: "rectangle", icon: Square, label: "Rectangle" },
-+  { id: "select", icon: MousePointer2, label: "Select: move, turn, reshape (V)" },
-+  { id: "pen", icon: Pencil, label: "Pencil (B)" },
-+  { id: "line", icon: Minus, label: "Line (L)" },
-+  { id: "arrow", icon: MoveUpRight, label: "Arrow (A)" },
-+  { id: "rectangle", icon: Square, label: "Rectangle (R)" },
++  { id: "select", icon: MousePointer2, name: "Select", hint: "move, turn, reshape" },
++  { id: "pen", icon: Pencil, name: "Draw", hint: "free hand" },
++  { id: "line", icon: Minus, name: "Line", hint: "straight" },
++  { id: "arrow", icon: MoveUpRight, name: "Arrow", hint: "" },
++  { id: "rectangle", icon: Square, name: "Rectangle", hint: "" },
  ];
  
  const DRAW_COLORS = [
@@ -680,8 +720,67 @@ index cf1b475..b40f456 100644
 +  { hex: "#FF3B30", label: "Red" },
  ];
  
++/** A button that shows what is chosen and opens the list of choices above it. */
++function DrawChooser({
++  label,
++  face,
++  value,
++  onChange,
++  options,
++}: {
++  label: string;
++  face: React.ReactNode;
++  value: string;
++  onChange: (value: string) => void;
++  options: { value: string; label: string; hint?: string; mark: React.ReactNode }[];
++}) {
++  return (
++    <DropdownMenu.Root modal={false}>
++      <DropdownMenu.Trigger asChild>
++        <button
++          type="button"
++          title={label}
++          aria-label={label}
++          className="h-8 shrink-0 flex items-center gap-1.5 rounded-md border border-border bg-bg-tertiary px-1.5 text-text-primary hover:bg-bg-hover transition-colors"
++        >
++          {face}
++          <ChevronDown className="h-3 w-3 text-text-secondary" />
++        </button>
++      </DropdownMenu.Trigger>
++      <DropdownMenu.Portal>
++        <DropdownMenu.Content
++          side="top"
++          align="start"
++          sideOffset={6}
++          className="z-[100] rounded-lg border border-border bg-bg-elevated p-1 shadow-xl"
++        >
++          <DropdownMenu.RadioGroup value={value}>
++            {options.map((o) => (
++              <DropdownMenu.RadioItem
++                key={o.value}
++                value={o.value}
++                onSelect={() => onChange(o.value)}
++                className={cn(
++                  "flex h-9 cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-[13px] outline-none data-[highlighted]:bg-bg-hover",
++                  o.value === value ? "bg-accent/15 text-accent" : "text-text-primary",
++                )}
++              >
++                {o.mark}
++                {o.label}
++                {o.hint && <span className="ml-auto pl-3 text-[11px] text-text-secondary">{o.hint}</span>}
++              </DropdownMenu.RadioItem>
++            ))}
++          </DropdownMenu.RadioGroup>
++        </DropdownMenu.Content>
++      </DropdownMenu.Portal>
++    </DropdownMenu.Root>
++  );
++}
++
  // ─── @mention dropdown ────────────────────────────────────────────────────────
-@@ -208,12 +216,14 @@ export function CommentInput({
+ 
+ function MentionDropdown({
+@@ -208,12 +278,14 @@ export function CommentInput({
    annotationActive,
    onToggleAnnotation,
    allowInternal = true,
@@ -696,7 +795,7 @@ index cf1b475..b40f456 100644
      playheadTime: storePlayheadTime,
      timeFormat,
      pendingAnnotation,
-@@ -223,8 +233,16 @@ export function CommentInput({
+@@ -223,8 +295,16 @@ export function CommentInput({
      setDrawingColor,
      setPendingAnnotation,
      setActiveAnnotation,
@@ -713,16 +812,21 @@ index cf1b475..b40f456 100644
  
    // Compare mode drives drawing per-pane. When `annotationActive` is provided it
    // replaces the global `isDrawingMode` for every drawing-UI decision here, so
-@@ -237,7 +255,7 @@ export function CommentInput({
+@@ -235,9 +315,12 @@ export function CommentInput({
+   const captureAnnotation = annotationActive ?? !disableAnnotations;
+   const toggleAnnotation = onToggleAnnotation ?? toggleDrawingMode;
  
++  const chosenColor = DRAW_COLORS.find((c) => c.hex === drawingColor) ?? DRAW_COLORS[3];
++  const chosenTool = DRAW_TOOLS.find((t) => t.id === drawingTool) ?? DRAW_TOOLS[1];
++
    const { pauseVideo } = useReview();
  
 -  const { clear, undo, getJSON } = useDrawing();
-+  const { clear, remove, undo, recolour, getJSON } = useDrawing();
++  const { clear, remove, undo, redo, reorder, recolour, getJSON } = useDrawing();
  
    const [body, setBody] = React.useState("");
    const [mentionUserIds, setMentionUserIds] = React.useState<string[]>([]);
-@@ -250,6 +268,32 @@ export function CommentInput({
+@@ -250,6 +333,32 @@ export function CommentInput({
    const [timecodeAttached, setTimecodeAttached] = React.useState(true);
    const visRef = React.useRef<HTMLDivElement>(null);
  
@@ -755,7 +859,7 @@ index cf1b475..b40f456 100644
    // Emoji picker state
    const [emojiOpen, setEmojiOpen] = React.useState(false);
    const emojiRef = React.useRef<HTMLDivElement>(null);
-@@ -288,13 +332,13 @@ export function CommentInput({
+@@ -288,13 +397,13 @@ export function CommentInput({
    function displayTime(seconds: number): string {
      switch (timeFormat) {
        case "frames":
@@ -772,7 +876,7 @@ index cf1b475..b40f456 100644
      }
    }
    const hasAnnotation =
-@@ -411,18 +455,22 @@ export function CommentInput({
+@@ -411,18 +520,22 @@ export function CommentInput({
          playheadTime,
        });
  
@@ -797,7 +901,7 @@ index cf1b475..b40f456 100644
        // Drawing-state cleanup touches the SHARED singleton canvas + global store,
        // so gate it on ownership: an inactive compare pane (captureAnnotation false)
        // must NOT clear() the other pane's in-progress drawing or flip the global
-@@ -469,7 +517,22 @@ export function CommentInput({
+@@ -469,7 +582,22 @@ export function CommentInput({
              {/* Inline timecode badge — show when timecode attached (normal mode) or in drawing mode */}
              {hasTimecode && (timecodeAttached || drawingActive) && (
                <span className="shrink-0 ml-2.5 mt-[9px] rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[11px] text-amber-400 leading-none select-none">
@@ -821,7 +925,7 @@ index cf1b475..b40f456 100644
                </span>
              )}
              <textarea
-@@ -481,6 +544,12 @@ export function CommentInput({
+@@ -481,6 +609,12 @@ export function CommentInput({
                value={body}
                onChange={handleTextChange}
                onKeyDown={handleKeyDown}
@@ -834,7 +938,7 @@ index cf1b475..b40f456 100644
                onClick={() => {
                  pauseVideo();
                  onPauseVideo?.();
-@@ -502,6 +571,28 @@ export function CommentInput({
+@@ -502,75 +636,99 @@ export function CommentInput({
            )}
          </div>
  
@@ -863,55 +967,130 @@ index cf1b475..b40f456 100644
          {error && <p className="mt-1.5 text-xs text-red-400">{error}</p>}
        </div>
  
-@@ -527,6 +618,8 @@ export function CommentInput({
-                   key={tool.id}
-                   onClick={() => setDrawingTool(tool.id as DrawingTool)}
-                   title={tool.label}
-+                  aria-label={tool.label}
-+                  aria-pressed={drawingTool === tool.id}
-                   className={cn(
-                     "h-7 w-7 flex items-center justify-center rounded-md transition-colors",
-                     drawingTool === tool.id
-@@ -541,10 +634,16 @@ export function CommentInput({
+       {/* Bottom toolbar */}
+       <div className="px-4 pb-3">
+         {canAnnotate && drawingActive ? (
+-          /* ─── Drawing toolbar ─── */
+-          <div className="flex items-center gap-1">
++          /* ─── Drawing toolbar: colour, tool, then the actions ─── */
++          <div className="flex items-center gap-1" role="group" aria-label="Drawing">
+             <button
+               onClick={() => exitDrawingMode()}
+-              className="h-7 w-7 flex items-center justify-center rounded-md text-text-tertiary hover:bg-bg-tertiary hover:text-text-primary transition-colors"
++              className="h-8 w-5 shrink-0 flex items-center justify-center rounded-md text-text-secondary hover:bg-bg-tertiary hover:text-text-primary transition-colors"
+               title="Exit drawing"
++              aria-label="Exit drawing"
+             >
+               <ChevronLeft className="h-4 w-4" />
+             </button>
  
-             <div className="w-px h-4 bg-white/10 mx-0.5" />
+-            <div className="w-px h-4 bg-white/10 mx-0.5" />
++            <DrawChooser
++              label={`Colour: ${chosenColor.label}`}
++              face={<span className="h-4 w-4 rounded-full" style={{ backgroundColor: chosenColor.hex }} />}
++              value={chosenColor.hex}
++              onChange={(hex) => {
++                setDrawingColor(hex);
++                recolour(hex);
++              }}
++              options={DRAW_COLORS.map(({ hex, label }) => ({
++                value: hex,
++                label,
++                mark: <span className="h-4 w-4 rounded-full" style={{ backgroundColor: hex }} />,
++              }))}
++            />
++            <DrawChooser
++              label={`Tool: ${chosenTool.name}`}
++              face={
++                <>
++                  <chosenTool.icon className="h-4 w-4" />
++                  <span className="w-[52px] text-left text-[11px]">{chosenTool.name}</span>
++                </>
++              }
++              value={chosenTool.id}
++              onChange={(id) => setDrawingTool(id as DrawingTool)}
++              options={DRAW_TOOLS.map(({ id, icon: Icon, name, hint }) => ({
++                value: id,
++                label: name,
++                hint,
++                mark: <Icon className="h-4 w-4" />,
++              }))}
++            />
  
+-            {DRAW_TOOLS.map((tool) => {
+-              const Icon = tool.icon;
+-              return (
++            <div className="ml-auto flex items-center">
++              {[
++                { icon: Undo2, name: "Undo", title: "Undo (Ctrl+Z)", run: undo, off: false },
++                { icon: Redo2, name: "Redo", title: "Redo (Ctrl+Shift+Z)", run: redo, off: false },
++                { icon: SendToBack, name: "One layer down", title: "Selected shape one layer down (Ctrl+[)", run: () => reorder(false), off: drawingSelected === 0 },
++                { icon: BringToFront, name: "One layer up", title: "Selected shape one layer up (Ctrl+])", run: () => reorder(true), off: drawingSelected === 0 },
++                drawingSelected > 0
++                  ? { icon: Trash2, name: "Delete the selected shape", title: "Delete the selected shape (Del)", run: remove, off: false }
++                  : { icon: Trash2, name: "Delete all shapes", title: "Delete all shapes", run: remove, off: false },
++              ].map(({ icon: Icon, name, title, run, off }) => (
+                 <button
+-                  key={tool.id}
+-                  onClick={() => setDrawingTool(tool.id as DrawingTool)}
+-                  title={tool.label}
+-                  className={cn(
+-                    "h-7 w-7 flex items-center justify-center rounded-md transition-colors",
+-                    drawingTool === tool.id
+-                      ? "bg-accent/15 text-accent"
+-                      : "text-text-tertiary hover:bg-bg-tertiary hover:text-text-secondary",
+-                  )}
++                  key={name}
++                  onClick={run}
++                  disabled={off}
++                  title={title}
++                  aria-label={name}
++                  className="h-8 w-[26px] flex items-center justify-center rounded-md text-text-secondary hover:bg-bg-tertiary hover:text-text-primary disabled:opacity-35 disabled:pointer-events-none transition-colors"
+                 >
+-                  <Icon className="h-3.5 w-3.5" />
++                  <Icon className="h-4 w-4" />
+                 </button>
+-              );
+-            })}
+-
+-            <div className="w-px h-4 bg-white/10 mx-0.5" />
+-
 -            {DRAW_COLORS.map((color) => (
-+            {DRAW_COLORS.map(({ hex: color, label }) => (
-               <button
-                 key={color}
+-              <button
+-                key={color}
 -                onClick={() => setDrawingColor(color)}
-+                onClick={() => {
-+                  setDrawingColor(color);
-+                  recolour(color);
-+                }}
-+                title={label}
-+                aria-label={label}
-+                aria-pressed={drawingColor === color}
-                 className={cn(
-                   "w-5 h-5 rounded-full transition-all shrink-0",
-                   drawingColor === color
-@@ -560,14 +659,16 @@ export function CommentInput({
-             <button
-               onClick={undo}
-               className="h-7 w-7 flex items-center justify-center rounded-md text-text-tertiary hover:bg-bg-tertiary hover:text-text-secondary transition-colors"
+-                className={cn(
+-                  "w-5 h-5 rounded-full transition-all shrink-0",
+-                  drawingColor === color
+-                    ? "ring-2 ring-accent ring-offset-1 ring-offset-bg-secondary"
+-                    : "hover:scale-110",
+-                )}
+-                style={{ backgroundColor: color }}
+-              />
+-            ))}
+-
+-            <div className="w-px h-4 bg-white/10 mx-0.5" />
+-
+-            <button
+-              onClick={undo}
+-              className="h-7 w-7 flex items-center justify-center rounded-md text-text-tertiary hover:bg-bg-tertiary hover:text-text-secondary transition-colors"
 -              title="Undo"
-+              title="Undo (Ctrl+Z)"
-+              aria-label="Undo"
-             >
-               <RotateCcw className="h-3.5 w-3.5" />
-             </button>
-             <button
+-            >
+-              <RotateCcw className="h-3.5 w-3.5" />
+-            </button>
+-            <button
 -              onClick={clear}
-+              onClick={remove}
-               className="h-7 w-7 flex items-center justify-center rounded-md text-text-tertiary hover:bg-bg-tertiary hover:text-text-secondary transition-colors"
+-              className="h-7 w-7 flex items-center justify-center rounded-md text-text-tertiary hover:bg-bg-tertiary hover:text-text-secondary transition-colors"
 -              title="Clear"
-+              title={drawingSelected > 0 ? "Delete the selected shape (Del)" : "Delete all shapes"}
-+              aria-label={drawingSelected > 0 ? "Delete the selected shape" : "Delete all shapes"}
-             >
-               <Trash2 className="h-3.5 w-3.5" />
-             </button>
-@@ -585,7 +686,11 @@ export function CommentInput({
+-            >
+-              <Trash2 className="h-3.5 w-3.5" />
+-            </button>
++              ))}
++            </div>
+           </div>
+         ) : (
+           /* ─── Default toolbar (Frame.io style) ─── */
+@@ -585,7 +743,11 @@ export function CommentInput({
                        ? "text-amber-400 bg-amber-400/10"
                        : "text-text-tertiary hover:bg-bg-tertiary hover:text-text-secondary",
                    )}
@@ -924,7 +1103,7 @@ index cf1b475..b40f456 100644
                    title={
                      timecodeAttached ? "Detach timecode" : "Attach timecode"
                    }
-@@ -594,6 +699,29 @@ export function CommentInput({
+@@ -594,6 +756,29 @@ export function CommentInput({
                  </button>
                )}
  
@@ -954,7 +1133,7 @@ index cf1b475..b40f456 100644
                {/* Draw annotation — hidden for audio */}
                {canAnnotate && (
                  <button
-@@ -603,13 +731,48 @@ export function CommentInput({
+@@ -603,13 +788,48 @@ export function CommentInput({
                        ? "text-accent bg-accent/10"
                        : "text-text-tertiary hover:bg-bg-tertiary hover:text-text-secondary",
                    )}
@@ -1798,10 +1977,10 @@ index 7e9ad98..a2c1da0 100644
      id: string
      name: string
 diff --git a/apps/web/hooks/use-drawing.ts b/apps/web/hooks/use-drawing.ts
-index 770b0f5..b151528 100644
+index 770b0f5..63506b3 100644
 --- a/apps/web/hooks/use-drawing.ts
 +++ b/apps/web/hooks/use-drawing.ts
-@@ -1,55 +1,335 @@
+@@ -1,55 +1,343 @@
  'use client'
  
 -import { useCallback, useEffect, useRef, useState } from 'react'
@@ -1824,6 +2003,8 @@ index 770b0f5..b151528 100644
 +  remove: () => void
    undo: () => void
 +  redo: () => void
++  /** Move the selected shapes one layer up or down. */
++  reorder: (up: boolean) => void
 +  /** Give the selected shapes this colour. */
 +  recolour: (colour: string) => void
    getJSON: () => Record<string, unknown>
@@ -1876,7 +2057,9 @@ index 770b0f5..b151528 100644
 +/** The box posts the last non-empty drawing it was given, so an emptied canvas has to say so. */
 +function forgetIfEmpty() {
 +  if (sharedFabric && sharedFabric.getObjects().length === 0) store().setPendingAnnotation(null)
-+}
+ }
+-function notifyCanvasReady() {
+-  readyListeners.forEach((cb) => cb())
 +
 +// ─── Tools ────────────────────────────────────────────────────────────────────
 +
@@ -2048,6 +2231,18 @@ index 770b0f5..b151528 100644
 +  forgetIfEmpty()
 +}
 +
++function reorder(up: boolean) {
++  const canvas = sharedFabric
++  const active = canvas?.getActiveObjects() ?? []
++  if (!canvas || active.length === 0) return
++  for (const o of active) {
++    if (up) canvas.bringObjectForward(o)
++    else canvas.sendObjectBackwards(o)
++  }
++  canvas.requestRenderAll()
++  saveHistory()
++}
++
 +function recolour(colour: string) {
 +  const active = sharedFabric?.getActiveObjects() ?? []
 +  if (!sharedFabric || active.length === 0) return
@@ -2087,13 +2282,7 @@ index 770b0f5..b151528 100644
 +    return true
 +  }
 +  if (mod && (e.code === 'BracketLeft' || e.code === 'BracketRight')) {
-+    if (!active) return true
-+    for (const o of canvas.getActiveObjects()) {
-+      if (e.code === 'BracketRight') canvas.bringObjectForward(o)
-+      else canvas.sendObjectBackwards(o)
-+    }
-+    canvas.requestRenderAll()
-+    saveHistory()
++    reorder(e.code === 'BracketRight')
 +    return true
 +  }
 +  if (mod || e.altKey) return false
@@ -2125,9 +2314,7 @@ index 770b0f5..b151528 100644
 +    return true
 +  }
 +  return false
- }
--function notifyCanvasReady() {
--  readyListeners.forEach((cb) => cb())
++}
 +
 +if (typeof window !== 'undefined') {
 +  // Capture: before the player's and the page's own shortcuts.
@@ -2161,7 +2348,7 @@ index 770b0f5..b151528 100644
    // Re-runs when isDrawingMode toggles so late-mounted canvas elements get initialized.
    useEffect(() => {
      if (typeof window === 'undefined') return
-@@ -69,6 +349,8 @@ export function useDrawing(): UseDrawingReturn {
+@@ -69,6 +357,8 @@ export function useDrawing(): UseDrawingReturn {
      const init = async () => {
        const mod = await import('fabric')
        if (disposed) return
@@ -2170,7 +2357,7 @@ index 770b0f5..b151528 100644
  
        // Dispose any existing canvas (might be on a stale/detached element)
        if (sharedFabric) {
-@@ -79,14 +361,15 @@ export function useDrawing(): UseDrawingReturn {
+@@ -79,14 +369,15 @@ export function useDrawing(): UseDrawingReturn {
        const canvas = new mod.Canvas(el, {
          selection: false,
          renderOnAddRemove: true,
@@ -2191,7 +2378,7 @@ index 770b0f5..b151528 100644
  
        // Use pre-captured parent dimensions, or pending size, or fallback
        const w = sharedPendingSize?.w ?? parentW
-@@ -96,29 +379,10 @@ export function useDrawing(): UseDrawingReturn {
+@@ -96,29 +387,10 @@ export function useDrawing(): UseDrawingReturn {
        }
        sharedPendingSize = null
  
@@ -2225,7 +2412,7 @@ index 770b0f5..b151528 100644
      }
  
      init()
-@@ -128,170 +392,15 @@ export function useDrawing(): UseDrawingReturn {
+@@ -128,170 +400,15 @@ export function useDrawing(): UseDrawingReturn {
      }
    }, [isDrawingMode])
  
@@ -2403,7 +2590,7 @@ index 770b0f5..b151528 100644
        sharedFabric.setDimensions({ width, height })
        sharedFabric.renderAll()
      } else {
-@@ -299,26 +408,8 @@ export function useDrawing(): UseDrawingReturn {
+@@ -299,26 +416,8 @@ export function useDrawing(): UseDrawingReturn {
      }
    }, [])
  
@@ -2431,7 +2618,7 @@ index 770b0f5..b151528 100644
      const json = sharedFabric.toJSON() as Record<string, unknown>
      // Store canvas dimensions so the overlay can scale coordinates
      // when the container size differs from when the annotation was drawn.
-@@ -328,17 +419,17 @@ export function useDrawing(): UseDrawingReturn {
+@@ -328,17 +427,17 @@ export function useDrawing(): UseDrawingReturn {
      // the letterboxed container, so the overlay never has to guess. Data without
      // it predates the frame fix and is replayed against the container.
      json._frameSpace = 'media'
@@ -2453,7 +2640,7 @@ index 770b0f5..b151528 100644
    }, [])
  
 -  return { canvasRef, resize, clear, undo, getJSON, loadJSON }
-+  return { canvasRef, resize, clear, remove, undo, redo, recolour, getJSON, loadJSON }
++  return { canvasRef, resize, clear, remove, undo, redo, reorder, recolour, getJSON, loadJSON }
  }
 diff --git a/apps/web/hooks/use-shuttle.ts b/apps/web/hooks/use-shuttle.ts
 index 4740bf6..600acda 100644

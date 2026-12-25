@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Build our patched FreeFrame web image: Next.js build on the laptop (no Docker there), image assembled on the server.
-# Usage: ./build-web.sh [tag] [image suffix]   (default 1.24.1 claude3; a new suffix keeps the old image for rollback)
+# Usage: ./build-web.sh [tag] [image suffix]   (default 1.24.1 claude4; a new suffix keeps the old image for rollback)
 set -euo pipefail
-TAG=${1:-1.24.1}; SUF=${2:-claude3}
+TAG=${1:-1.24.1}; SUF=${2:-claude4}
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=$(mktemp -d)
 git clone -q --depth 1 -b "v$TAG" https://github.com/Techiebutler/freeframe.git "$SRC"

@@ -30,7 +30,9 @@ The patch also adds interval notes (`I` / `O`), frame stepping, safe zones for R
 
 ### Drawing in layers
 
-Every pencil stroke, line, arrow and rectangle stays an object after you draw it. Pick Select (`V`) and click one to move it, turn it (the round handle, or just outside a corner) or reshape it. Lines and arrows have a handle on each end. A colour button recolours the selected shape.
+Every pencil stroke, line, arrow and rectangle stays an object after you draw it. Pick Select (`V`) and click one to move it, turn it (the round handle, or just outside a corner) or reshape it. Lines and arrows have a handle on each end. Choosing a colour recolours the selected shape.
+
+The row under the note has a colour button, a tool button that opens the list of tools, and buttons for undo, redo, one layer down, one layer up and delete. The keys below are optional.
 
 | Key | Does |
 | --- | --- |
